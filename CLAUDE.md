@@ -9,7 +9,7 @@ python -m compileall -q pdf_inventory.py test_pdf_inventory.py
 python -m unittest -v
 ```
 
-Run both before calling a change done. For a change to scan or table speed, compare versions with `benchmark_pdf_inventory.py` (see `docs/CONTRIBUTING.md`). CI (`.github/workflows/tests.yml`) runs them on Windows with Python 3.10–3.13 and on Windows and Ubuntu with `pypdf==6.21.4`, so keep code working on Python 3.10, with and without `pypdf`, and on non-Windows paths.
+Run both before calling a change done. For a change to scan or table speed, compare versions with `benchmark_pdf_inventory.py` (see `docs/CONTRIBUTING.md`). CI (`.github/workflows/tests.yml`) runs them on Windows with Python 3.10–3.13 and on Windows, Ubuntu and macOS (Apple silicon and Intel) with `pypdf==6.21.4`, so keep code working on Python 3.10, with and without `pypdf`, and on non-Windows paths.
 
 ## Rules that protect users
 

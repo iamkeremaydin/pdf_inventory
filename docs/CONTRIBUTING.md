@@ -23,7 +23,7 @@ python -m compileall -q pdf_inventory.py test_pdf_inventory.py
 python -m unittest -v
 ```
 
-Both run in GitHub Actions for pull requests and pushes to `main`: on Windows with Python 3.10–3.13, plus Windows and Ubuntu jobs with `pypdf` installed. Keep the code working on Python 3.10, with and without `pypdf`, and on non-Windows paths.
+Both run in GitHub Actions for pull requests and pushes to `main`: on Windows with Python 3.10–3.13, plus Windows, Ubuntu and macOS (Apple silicon and Intel) jobs with `pypdf` installed. Keep the code working on Python 3.10, with and without `pypdf`, and on non-Windows paths.
 
 ## Measure speed
 
