@@ -197,6 +197,16 @@ class ResourceLevelTest(unittest.TestCase):
     def test_search_normalization_handles_turkish_and_diacritics(self):
         self.assertEqual(normalize_search("İstanbul ıŞık café"), "istanbul isik cafe")
 
+    def test_search_normalization_shortcuts_change_no_result(self):
+        def reference(value):
+            normalized = inv.unicodedata.normalize("NFKD", value.casefold().replace("ı", "i"))
+            return "".join(ch for ch in normalized if not inv.unicodedata.combining(ch))
+
+        self.assertEqual(min(code for code in range(0x110000) if inv.unicodedata.combining(chr(code))), 0x300)
+        samples = [chr(code) for code in range(0x3000)] + ["C:\\Books\\A-1 (Z-Library).PDF", "ĞÜŞİÖÇ ğüşıöç", "ﬁne Å 한글"]
+        for sample in samples:
+            self.assertEqual(normalize_search(sample), reference(sample), repr(sample))
+
     def test_csv_delimiter_respects_locale_and_explicit_choice(self):
         self.assertEqual(resolve_csv_delimiter("auto", "tr"), ";")
         self.assertEqual(resolve_csv_delimiter("tab", "en"), "\t")

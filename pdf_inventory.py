@@ -491,8 +491,11 @@ def is_link_or_junction(entry: os.DirEntry[str]) -> bool:
 def normalize_search(value: str) -> str:
     """Case/diacritic-insensitive matching, including Turkish dotted/dotless I."""
     value = value.casefold().replace("ı", "i")
+    if value.isascii():
+        return value  # Nothing to decompose or strip, which covers most names and paths.
     normalized = unicodedata.normalize("NFKD", value)
-    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    # The first combining character is U+0300, so ordinary letters skip the lookup.
+    return "".join([ch for ch in normalized if ch < "\u0300" or not unicodedata.combining(ch)])
 
 
 def resolve_csv_delimiter(setting: str, language: str = "en", decimal_point: str | None = None) -> str:
