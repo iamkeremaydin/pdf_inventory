@@ -1,6 +1,33 @@
 # PDF Master Suite — User guide
 
-How the app behaves in detail. For installing and running it, see the [README](../README.md).
+PDF Master Suite — Inventory lists the PDFs and ebooks in a folder in one table, finds duplicates and cleans up file names. This guide explains each part of the app. To download it, see the [README](../README.md).
+
+> **This guide describes the next release.** Ebook support is coming in the next release. The current download, MVP 1.0.1, lists PDF files only, so it has no **Format** column and no format list, and it cleans the names of PDFs only.
+
+## First steps
+
+1. Open the app. If your computer shows a warning, see [If the app does not open](#if-the-app-does-not-open).
+2. Choose a folder with **Browse…**. The app starts with the folder it is in.
+3. Press **Start scan**. The app looks through that folder and the folders inside it, and lists the books it finds.
+4. Look through the table. Search it, sort it by clicking a column title, or turn on **Duplicates only**.
+5. If you want, press **Clean names…** to tidy up file names, or **Export CSV** to save the list for a spreadsheet program.
+
+A scan only reads your books. The app never deletes a book or changes what is inside it. It renames files only after you have seen a preview and pressed **Rename N files**, and you can [undo that](#cleaning-book-filenames).
+
+## If the app does not open
+
+The app is open source, and GitHub builds the downloads automatically from this repository. They are not code-signed, which means they carry no paid certificate that tells your computer who made them. Windows and macOS therefore show a warning the first time. Go past it only if you downloaded the app from this project's page.
+
+- **Windows:** when you see "Windows protected your PC", click **More info**, then **Run anyway**.
+- **macOS:**
+  1. Unzip the download, move the app to any folder and open it once, so that macOS shows its warning.
+  2. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. The button is there for about an hour after you tried to open the app.
+  3. Confirm with **Open**. macOS may ask for your password.
+
+  On versions before macOS 15, you can also right-click the app and choose **Open → Open**. If macOS still refuses, run `xattr -d com.apple.quarantine "PDF Master Suite.app"` in Terminal, from the folder that holds the app.
+- **Linux:** extract the archive and run `./pdf-master-suite`. If it is not allowed to run, run `chmod +x pdf-master-suite` first.
+
+You can also [run the app from source](CONTRIBUTING.md#run-from-source) with Python.
 
 ## The window
 
@@ -15,6 +42,8 @@ Hover over a button to see what it does and its keyboard shortcut.
 The app always starts with the folder that contains `pdf_inventory.py` as the target, so you can copy it into a book library and start it there. To scan somewhere else, choose a folder with **Browse…** (or **File → Select folder…**); that choice lasts until the app closes. Press **Start scan** to scan the folder and every subfolder.
 
 ### Supported formats
+
+MVP 1.0.1 lists PDF files only. All other formats in this table are coming in the next release.
 
 | Format | Extensions | Pages column | Checked for damage |
 | --- | --- | --- | --- |
@@ -49,7 +78,7 @@ You can pick the level before a scan or change it while a scan is running. A cha
 
 ## Cleaning book filenames
 
-**Clean names…** in the view bar (or **Tools → Clean book filenames…**) removes these exact tags from the end of book names, in every supported format:
+**Clean names…** in the view bar (or **Tools → Clean book filenames…**) removes these exact tags from the end of book names, in every [supported format](#supported-formats):
 
 - `(Z-Library)`
 - `(z-library.sk, 1lib.sk, z-lib.sk)`

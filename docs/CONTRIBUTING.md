@@ -2,6 +2,17 @@
 
 Issues and pull requests are welcome.
 
+## Run from source
+
+You need Python 3.10 or later with Tkinter.
+
+```bash
+python -m pip install pypdf   # optional: page counts and corruption checks for PDFs
+python pdf_inventory.py
+```
+
+The downloads on the releases page already include `pypdf` and need no Python.
+
 ## Run the checks
 
 ```bash

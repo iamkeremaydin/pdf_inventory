@@ -1,41 +1,47 @@
 # PDF Master Suite — Inventory
 
-A free, open-source desktop app that scans folders for PDF, EPUB, Kindle, comic and other ebook files. It shows formats, page counts, sizes and dates, finds duplicates, exports the results to CSV and cleans download-site tags out of filenames. It works offline, never deletes anything, and keeps all its data in a folder next to the program.
+A free app for Windows, macOS and Linux that lists all the PDFs and ebooks in your folders in one table, so you can find duplicates and tidy up file names.
 
-Version: MVP 1.0.1 · Windows, macOS and Linux · English and Turkish
+> **Ebook support is coming in the next release.** The current download, MVP 1.0.1, lists PDF files only. The next release adds EPUB, Kindle, comic and [other ebook files](docs/USER_GUIDE.md#supported-formats).
 
-## Install
+## What you can do
 
-**Download** the build for your system from the [latest release](../../releases/latest) — no Python needed:
+- **See all your books in one table**, with size, date, folder and, for PDFs, the number of pages. You can search and sort it.
+- **Find duplicates.** Exact copies get the same group number, even if their names differ.
+- **Clean up file names.** Remove tags such as `(Z-Library)` that download sites add. You see a preview first and can undo it later.
+- **Spot problem PDFs**, such as damaged or password-protected ones.
+- **Save the list** as a CSV file, which you can open in a spreadsheet program.
 
-| System | File |
-| --- | --- |
-| Windows | `PDF-Master-Suite-windows-x64.exe` |
-| macOS, Apple silicon (M1 and later) | `PDF-Master-Suite-macos-arm64.zip` |
-| macOS, Intel | `PDF-Master-Suite-macos-x86_64.zip` |
-| Linux (x86-64) | `PDF-Master-Suite-linux-x86_64.tar.gz` |
+The app is available in English and Turkish.
 
-### First launch: the builds are not code-signed
+## Download and start
 
-The app is open source and the downloads are built by GitHub Actions from this repository, but they carry no paid signature, so your system warns you once:
+1. **Download the app** for [Windows](https://github.com/iamkeremaydin/pdf_inventory/releases/latest/download/PDF-Master-Suite-windows-x64.exe), for a Mac with an [Apple chip (M1 or later)](https://github.com/iamkeremaydin/pdf_inventory/releases/latest/download/PDF-Master-Suite-macos-arm64.zip) or an [Intel chip](https://github.com/iamkeremaydin/pdf_inventory/releases/latest/download/PDF-Master-Suite-macos-x86_64.zip), or for [Linux (x86-64)](https://github.com/iamkeremaydin/pdf_inventory/releases/latest/download/PDF-Master-Suite-linux-x86_64.tar.gz). There is nothing to install.
+2. **Move it to a folder where it can stay.** The app keeps its settings and undo reports next to itself. On macOS and Linux, unpack the download first.
+3. **Open it.** The downloads are **not code-signed**: they carry no paid certificate that tells your computer who made them. Windows and macOS therefore show a warning the first time.
+   - **Windows:** when you see "Windows protected your PC", click **More info**, then **Run anyway**.
+   - **macOS:** after the warning, go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+   - **Linux:** there is no warning to pass. Run `./pdf-master-suite`.
+4. **Choose a folder** with **Browse…** and press **Start scan**.
 
-- **Windows:** SmartScreen shows "Windows protected your PC". Click **More info → Run anyway**.
-- **macOS:** unzip, move the app anywhere you like, then **right-click it → Open → Open**. If macOS still refuses, run `xattr -d com.apple.quarantine "PDF Master Suite.app"` in Terminal, or use **System Settings → Privacy & Security → Open Anyway**.
-- **Linux:** extract the archive and run `./pdf-master-suite` (run `chmod +x pdf-master-suite` first if needed).
+Something not working? See [If the app does not open](docs/USER_GUIDE.md#if-the-app-does-not-open).
 
-**Or run from source** (Python 3.10+ with Tkinter):
+## Your files are safe
 
-```bash
-python -m pip install pypdf   # optional: page counts and corruption checks
-python pdf_inventory.py
-```
+The app works offline. It never deletes a book or changes what is inside it. It renames files only after you have seen a preview and agreed, and it saves a report so you can undo the renames.
 
-## Documentation
+## Known limits
+
+- MVP 1.0.1 lists PDF files only. Ebook support is coming in the next release.
+- In the next release, most ebook formats will have no page count and only a basic check for damage, or none. The [format table](docs/USER_GUIDE.md#supported-formats) shows which.
+- The app shows duplicates but does not remove them. You decide what to do with them.
+- Only exact copies count as duplicates. Two editions of a book, or the same book as PDF and EPUB, do not.
+- Name cleanup removes only two tags, and only at the end of a name: `(Z-Library)` and `(z-library.sk, 1lib.sk, z-lib.sk)`.
+- The download for Intel Macs has only been checked by automatic tests, not by hand on an Intel Mac.
+
+## More information
 
 - [User guide](docs/USER_GUIDE.md)
-- [Contributing](docs/CONTRIBUTING.md)
+- [Contributing](docs/CONTRIBUTING.md), including how to run the app from source
 - [Quality cycle and backlog](docs/QUALITY_CYCLE.md)
-
-## License
-
-[MIT](LICENSE) © Kerem Aydın — [keremaydin.net](https://keremaydin.net)
+- [MIT License](LICENSE) © Kerem Aydın — [keremaydin.net](https://keremaydin.net)
