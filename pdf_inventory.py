@@ -9,6 +9,7 @@ import base64
 import csv
 import errno
 import hashlib
+import io
 import json
 import locale
 import logging
@@ -351,6 +352,10 @@ SYSTEM_SKIP_DIR_NAMES = {
 }
 IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
 PARTIAL_HASH_BLOCK = 64 * 1024
+# PDFs up to this size are parsed from memory. pypdf makes thousands of tiny reads per file, and with
+# several threads each read that reaches the file waits for the interpreter lock, which made six
+# threads slower than one. Larger files are read in place, which also bounds memory per worker.
+PDF_IN_MEMORY_BYTES = 8 * 1024 * 1024
 FULL_HASH_CHUNK = 1024 * 1024
 # Each worker may have one more task queued so it never waits for the scanner to hand out work.
 MAX_IN_FLIGHT_PER_WORKER = 2
@@ -622,7 +627,8 @@ def inspect_pdf(path: Path) -> dict[str, Any]:
 
     try:
         with path.open("rb") as stream:
-            reader = PdfReader(stream, strict=False)  # type: ignore[misc,operator]
+            source = io.BytesIO(stream.read()) if record["size_bytes"] <= PDF_IN_MEMORY_BYTES else stream
+            reader = PdfReader(source, strict=False)  # type: ignore[misc,operator]
             if reader.is_encrypted:
                 try:
                     decrypted = reader.decrypt("")

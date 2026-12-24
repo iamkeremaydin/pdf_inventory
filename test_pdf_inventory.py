@@ -293,6 +293,24 @@ class InspectionTest(unittest.TestCase):
             self.assertEqual(record["page_state"], "corrupt")
             self.assertTrue(record["error"])
 
+    @unittest.skipUnless(inv.PYPDF_AVAILABLE, "pypdf is not installed")
+    def test_small_pdfs_are_parsed_from_memory_and_large_ones_in_place(self):
+        from pypdf import PdfWriter
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(width=200, height=200)
+            with path.open("wb") as stream:
+                writer.write(stream)
+            size = path.stat().st_size
+            for limit, in_memory in ((size, True), (size - 1, False)):
+                with mock.patch.object(inv, "PDF_IN_MEMORY_BYTES", limit), \
+                        mock.patch.object(inv, "PdfReader", wraps=inv.PdfReader) as reader:
+                    record = inspect_pdf(path)
+                self.assertEqual((record["page_state"], record["pages"]), ("ok", 1))
+                self.assertEqual(isinstance(reader.call_args.args[0], io.BytesIO), in_memory)
+
     @unittest.skipIf(inv.PYPDF_AVAILABLE, "pypdf is installed")
     def test_pages_are_unavailable_without_pypdf(self):
         with tempfile.TemporaryDirectory() as directory:
