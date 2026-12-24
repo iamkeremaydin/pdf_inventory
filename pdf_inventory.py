@@ -1716,7 +1716,7 @@ class PDFInventoryApp:
         self.path_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, self._px(8)))
 
         # View bar: decides which rows are visible and holds the actions that work on exactly those rows.
-        view_bar = ttk.Frame(self.root, style="TFrame", padding=(self._px(16), self._px(10)))
+        self.view_bar = view_bar = ttk.Frame(self.root, style="TFrame", padding=(self._px(16), self._px(10)))
         view_bar.pack(fill=tk.X)
         self.search_box = tk.Frame(view_bar, bg=COLORS["field"], highlightthickness=1,
                                    highlightbackground=COLORS["border"], highlightcolor=COLORS["border"])
@@ -1832,6 +1832,19 @@ class PDFInventoryApp:
         self._bind_shortcuts()
         self._sync_search_box()
         self._update_count_label()
+        self._fit_smallest_window()
+
+    def _fit_smallest_window(self) -> None:
+        """Raise the minimum width where fonts are wide (macOS), so the view bar fits in every language."""
+        needed = 0
+        for texts in TRANSLATIONS.values():
+            self.duplicates_only.config(text=texts["duplicates_only"])
+            self.btn_clean.config(text=texts["btn_clean"])
+            self.btn_export.config(text=texts["btn_export"])
+            self.root.update_idletasks()
+            needed = max(needed, self.view_bar.winfo_reqwidth())
+        width, height = self.root.minsize()
+        self.root.minsize(max(width, int(needed / 0.97) + 1), height)  # Keep 3 % spare.
 
     def _show_settings_menu(self) -> None:
         button = self.btn_settings

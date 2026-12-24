@@ -1153,6 +1153,19 @@ class AppTest(AppTestCase):
             self.assertLessEqual(self.app.format_combo.master.winfo_reqwidth(), self.root.minsize()[0] * 0.97,
                                  language)
 
+    def test_smallest_window_grows_with_wide_text_but_not_past_the_default_size(self):
+        # macOS draws the same labels wider than Windows; a long label stands in for that on every system.
+        self.assertLessEqual(self.root.minsize()[0], self.app._px(1180))
+        with mock.patch.dict(inv.TRANSLATIONS["tr"], btn_clean="W" * 60):
+            root = tk.Tk()
+            root.withdraw()
+            self.addCleanup(destroy_root, root)
+            app = inv.PDFInventoryApp(root)
+            app.current_lang = "tr"
+            app._update_language()
+            root.update_idletasks()
+            self.assertLessEqual(app.view_bar.winfo_reqwidth(), root.minsize()[0] * 0.97)
+
     def test_sorting_by_format_groups_the_rows(self):
         self.add_mixed_library()
         self.scan()

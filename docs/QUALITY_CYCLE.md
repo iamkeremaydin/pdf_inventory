@@ -246,6 +246,8 @@ This iteration and Iteration 5 were done together at the maintainer's request. T
   - `APP_VERSION` is `2.0.0`, without the "MVP" prefix. The release workflow compares it with the tag `v2.0.0` and uses it as the release title.
   - The README, user guide and release notes describe ebook support as available. The README has a screenshot made with generated sample books.
   - The user guide no longer says that the High level is fastest on network drives, because that was never tested.
+  - The smallest window is as wide as the row with the search box and buttons needs in English and Turkish. The first release run failed on an Intel Mac, where wider text cut that row off; nothing had been published.
+  - The pull request checks also run on the two kinds of Mac that build the release.
 - **Acceptance:** The same version in the app, tag, release title and documents; four downloads on the release; every smoke test passes; the README links work.
 - **Verification:** Unit tests, pull request checks and the release run on GitHub.
 - **Known limit:** Builds are still unsigned. On macOS and Linux this version is only checked by automatic tests, not used by hand. Network drives and large real libraries are untested.
