@@ -2,16 +2,19 @@ import csv
 import io
 import json
 import os
+import shutil
 import tempfile
 import threading
 import time
 import tkinter as tk
 import unittest
+import zipfile
 from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 import pdf_inventory as inv
 from pdf_inventory import (
+    BOOK_FORMATS,
     MAX_IN_FLIGHT_PER_WORKER,
     MAX_UI_QUEUE_EVENTS,
     RESOURCE_LEVELS,
@@ -20,10 +23,12 @@ from pdf_inventory import (
     _full_hash,
     _quick_hash,
     apply_renames,
+    book_format,
     bounded_map,
-    cleaned_pdf_name,
-    discover_pdfs,
+    cleaned_book_name,
+    discover_books,
     geometry_is_visible,
+    inspect_book,
     inspect_pdf,
     is_link_or_junction,
     load_undo_plans,
@@ -37,6 +42,7 @@ from pdf_inventory import (
     sanitize_csv_cell,
     scan_folder,
     skip_reason,
+    split_book_name,
     write_csv_export,
     write_rename_report,
 )
@@ -49,7 +55,7 @@ def make_junction(link: Path, target: Path) -> None:
 
 
 def discover(root: Path):
-    return discover_pdfs(root, threading.Event(), lambda *_args: None)
+    return discover_books(root, threading.Event(), lambda *_args: None)
 
 
 def run_scan(root: Path) -> list:
@@ -69,6 +75,12 @@ def final_records(events: list) -> dict:
         if kind in {"file", "file_update"}:
             records[payload["name"]] = payload
     return records
+
+
+def write_zip(path: Path, *entries: str) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        for entry in entries:
+            archive.writestr(entry, b"" if entry.endswith("/") else b"content of " + entry.encode())
 
 
 def destroy_root(root: tk.Tk) -> None:
@@ -185,6 +197,16 @@ class ResourceLevelTest(unittest.TestCase):
     def test_search_normalization_handles_turkish_and_diacritics(self):
         self.assertEqual(normalize_search("İstanbul ıŞık café"), "istanbul isik cafe")
 
+    def test_search_normalization_shortcuts_change_no_result(self):
+        def reference(value):
+            normalized = inv.unicodedata.normalize("NFKD", value.casefold().replace("ı", "i"))
+            return "".join(ch for ch in normalized if not inv.unicodedata.combining(ch))
+
+        self.assertEqual(min(code for code in range(0x110000) if inv.unicodedata.combining(chr(code))), 0x300)
+        samples = [chr(code) for code in range(0x3000)] + ["C:\\Books\\A-1 (Z-Library).PDF", "ĞÜŞİÖÇ ğüşıöç", "ﬁne Å 한글"]
+        for sample in samples:
+            self.assertEqual(normalize_search(sample), reference(sample), repr(sample))
+
     def test_csv_delimiter_respects_locale_and_explicit_choice(self):
         self.assertEqual(resolve_csv_delimiter("auto", "tr"), ";")
         self.assertEqual(resolve_csv_delimiter("tab", "en"), "\t")
@@ -248,8 +270,8 @@ class PortableModeTest(unittest.TestCase):
                     mock.patch.object(inv.sys, "executable", str(executable)):
                 self.assertEqual(inv.program_dir(), Path(directory).resolve())
 
-    def test_version_is_mvp_1_0_1(self):
-        self.assertEqual(inv.APP_VERSION, "MVP 1.0.1")
+    def test_version_is_2_0_0(self):
+        self.assertEqual(inv.APP_VERSION, "2.0.0")
         for lang in ("en", "tr"):
             self.assertIn("{version}", inv.TRANSLATIONS[lang]["about_version"])
 
@@ -281,12 +303,170 @@ class InspectionTest(unittest.TestCase):
             self.assertEqual(record["page_state"], "corrupt")
             self.assertTrue(record["error"])
 
+    @unittest.skipUnless(inv.PYPDF_AVAILABLE, "pypdf is not installed")
+    def test_small_pdfs_are_parsed_from_memory_and_large_ones_in_place(self):
+        from pypdf import PdfWriter
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(width=200, height=200)
+            with path.open("wb") as stream:
+                writer.write(stream)
+            size = path.stat().st_size
+            for limit, in_memory in ((size, True), (size - 1, False)):
+                with mock.patch.object(inv, "PDF_IN_MEMORY_BYTES", limit), \
+                        mock.patch.object(inv, "PdfReader", wraps=inv.PdfReader) as reader:
+                    record = inspect_pdf(path)
+                self.assertEqual((record["page_state"], record["pages"]), ("ok", 1))
+                self.assertEqual(isinstance(reader.call_args.args[0], io.BytesIO), in_memory)
+
+    def test_a_file_in_memory_rejects_the_same_positions_as_a_real_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "a.pdf"
+            path.write_bytes(b"0123456789")
+            with path.open("rb") as real:
+                memory = inv.InMemoryFile(path.read_bytes())
+                for start in (0, 4):
+                    for offset, whence in ((-1, 0), (0, 0), (50, 0), (-4, 1), (-5, 1), (3, 1), (-10, 2), (-11, 2)):
+                        outcomes = []
+                        for stream in (real, memory):
+                            stream.seek(start)
+                            try:
+                                outcomes.append((stream.seek(offset, whence), stream.read(2)))
+                            except OSError as exc:
+                                outcomes.append(str(exc))
+                        self.assertEqual(outcomes[0], outcomes[1], (start, offset, whence))
+
+    @unittest.skipUnless(inv.PYPDF_AVAILABLE, "pypdf is not installed")
+    def test_a_damaged_pdf_is_reported_the_same_from_memory_and_in_place(self):
+        from pypdf import PdfWriter
+
+        buffer = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=200)
+        writer.write(buffer)
+        content = buffer.getvalue()
+        previous = [content.replace(b"/Size", b"/Prev %d /Size" % offset, 1) for offset in (1, -1)]
+        with tempfile.TemporaryDirectory() as directory:
+            for name, damaged in (("Prev 1", previous[0]), ("Prev -1", previous[1]), ("cut", content[:-60])):
+                path = Path(directory) / "damaged.pdf"
+                path.write_bytes(damaged)
+                outcomes = []
+                for limit in (inv.PDF_IN_MEMORY_BYTES, -1):
+                    with mock.patch.object(inv, "PDF_IN_MEMORY_BYTES", limit):
+                        record = inspect_pdf(path)
+                    outcomes.append((record["page_state"], record["pages"], record["error"]))
+                self.assertEqual(outcomes[0], outcomes[1], name)
+
     @unittest.skipIf(inv.PYPDF_AVAILABLE, "pypdf is installed")
     def test_pages_are_unavailable_without_pypdf(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "a.pdf"
             path.write_bytes(b"%PDF-1.4")
             self.assertEqual(inspect_pdf(path)["page_state"], "unavailable")
+
+
+class BookFormatTest(unittest.TestCase):
+    def test_extensions_match_in_any_case_and_stay_whole(self):
+        for extension, label in BOOK_FORMATS.items():
+            mixed = "".join(char.upper() if index % 2 else char for index, char in enumerate(extension))
+            for spelling in (extension, extension.upper(), mixed):
+                self.assertEqual(split_book_name("Some.Book v1.2" + spelling), ("Some.Book v1.2", spelling))
+                self.assertEqual(book_format("Some.Book v1.2" + spelling), label)
+
+    def test_names_that_change_length_in_lower_case_keep_their_extension(self):
+        self.assertEqual(split_book_name("İSTANBUL İİİ.EPUB"), ("İSTANBUL İİİ", ".EPUB"))
+
+    def test_discovery_finds_every_format_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            books = {f"book{index}{extension.title()}" for index, extension in enumerate(BOOK_FORMATS)}
+            others = {"a.txt", "a.doc", "a.docx", "a.rtf", "a.html", "a.pdb", "a.zip", "a.fb2.zip.bak", "epub",
+                      "._hidden.epub"}
+            for name in books | others:
+                (root / name).write_bytes(b"x")
+
+            self.assertEqual({path.name for path in discover(root)[0]}, books)
+
+    def test_invalid_zip_books_are_corrupted_with_a_reason(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_zip(root / "good.zip", "mimetype")
+            whole = (root / "good.zip").read_bytes()
+            damage = {"text": b"not an archive", "empty": b"", "cut": whole[:-30],
+                      # The directory offset and size point before the start of the file.
+                      "offset": whole[:-10] + b"\xff\xff\x00\x00" + whole[-6:]}
+            for kind, content in damage.items():
+                for extension in (".epub", ".cbz", ".fb2.zip", ".FB2.ZIP"):
+                    path = root / (kind + extension)
+                    path.write_bytes(content)
+                    record = inspect_book(path)
+                    self.assertEqual((record["page_state"], record["pages"]), ("corrupt", None), path.name)
+                    self.assertTrue(record["error"], path.name)
+
+    def test_an_impossible_zip_offset_is_corruption_but_a_read_error_is_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "a.epub"
+            write_zip(path, "mimetype")
+            for code, state in ((inv.errno.EINVAL, "corrupt"), (inv.errno.EIO, "unreadable")):
+                with mock.patch.object(inv.zipfile, "ZipFile", side_effect=OSError(code, "failed")):
+                    self.assertEqual(inspect_book(path)["page_state"], state)
+
+    def test_only_comics_and_pdfs_have_page_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for extension in BOOK_FORMATS:
+                path = root / f"book{extension}"
+                if extension in (".epub", ".cbz", ".fb2.zip"):
+                    write_zip(path, "pages/", "pages/001.jpg", "pages/002.PNG", "003.webp", "ComicInfo.xml",
+                              "__MACOSX/pages/._001.jpg", "pages/._002.PNG")
+                else:
+                    path.write_bytes(b"no container check for this format")
+                if extension == ".pdf":
+                    continue
+                record = inspect_book(path)
+                expected = ("ok", 3) if extension == ".cbz" else ("uncounted", None)
+                self.assertEqual((record["page_state"], record["pages"]), expected, extension)
+                self.assertIsNone(record["error"], extension)
+                self.assertEqual(record["size_bytes"], path.stat().st_size)
+
+    def test_a_file_that_cannot_be_read_is_reported_for_every_format(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for extension in BOOK_FORMATS:
+                path = Path(directory) / f"book{extension}"
+                path.write_bytes(b"content")
+                with mock.patch.object(Path, "open", side_effect=PermissionError(13, "Permission denied")), \
+                        mock.patch.object(inv, "PYPDF_AVAILABLE", True):
+                    record = inspect_book(path)
+                self.assertEqual(record["page_state"], "unreadable", extension)
+                self.assertIn("Permission denied", record["error"])
+                self.assertEqual(record["size_bytes"], len(b"content"))  # Still listed with its size.
+
+    def test_size_and_date_come_from_the_file_that_was_opened(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for extension in BOOK_FORMATS:
+                path = Path(directory) / f"book{extension}"
+                path.write_bytes(b"content" + extension.encode())
+                stat = path.stat()
+                with mock.patch.object(Path, "stat", side_effect=AssertionError("opened twice")), \
+                        mock.patch.object(inv, "PYPDF_AVAILABLE", True), \
+                        mock.patch.object(inv, "PdfReader", side_effect=ValueError("damaged")):
+                    record = inspect_book(path)
+                self.assertEqual((record["size_bytes"], record["mtime_ns"]), (stat.st_size, stat.st_mtime_ns))
+
+    def test_duplicates_are_found_in_every_format(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "copy").mkdir()
+            for index, extension in enumerate(BOOK_FORMATS):
+                for folder in (root, root / "copy"):
+                    (folder / f"book{extension}").write_bytes(bytes([index]) * 40)
+
+            duplicates = final_duplicates(run_scan(root))
+
+            self.assertEqual(set(duplicates["states"].values()), {True})
+            self.assertEqual(set(duplicates["groups"].values()), set(range(1, len(BOOK_FORMATS) + 1)))
 
 
 class BoundedMapTest(unittest.TestCase):
@@ -454,14 +634,46 @@ class ScanCorrectnessTest(unittest.TestCase):
 
 class FilenameCleanerTest(unittest.TestCase):
     def test_removes_only_confirmed_terminal_markers(self):
-        self.assertEqual(cleaned_pdf_name("Book (Z-Library).pdf"), ("Book.pdf", "Z-Library"))
+        self.assertEqual(cleaned_book_name("Book (Z-Library).pdf"), ("Book.pdf", "Z-Library"))
         self.assertEqual(
-            cleaned_pdf_name("Book (z-library.sk, 1lib.sk, z-lib.sk).PDF"),
+            cleaned_book_name("Book (z-library.sk, 1lib.sk, z-lib.sk).PDF"),
             ("Book.PDF", "z-library.sk, 1lib.sk, z-lib.sk"),
         )
-        self.assertIsNone(cleaned_pdf_name("Book (Z-Library)_compressed.pdf"))
-        self.assertIsNone(cleaned_pdf_name("Book (Z-Library).epub"))
-        self.assertIsNone(cleaned_pdf_name("(Z-Library).pdf"))
+        self.assertIsNone(cleaned_book_name("Book (Z-Library)_compressed.pdf"))
+        self.assertIsNone(cleaned_book_name("(Z-Library).pdf"))
+        self.assertIsNone(cleaned_book_name("(Z-Library).fb2.zip"))
+        self.assertIsNone(cleaned_book_name("Book (Z-Library).txt"))
+        self.assertIsNone(cleaned_book_name("Book (Z-Library).zip"))
+
+    def test_every_format_keeps_its_full_extension(self):
+        for extension in BOOK_FORMATS:
+            for spelling in (extension, extension.upper()):
+                self.assertEqual(cleaned_book_name("Book (Z-Library)" + spelling), ("Book" + spelling, "Z-Library"))
+
+    def test_mixed_formats_are_cleaned_and_restored_with_unchanged_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = [f"Book (Z-Library){extension}" for extension in BOOK_FORMATS]
+            names[names.index("Book (Z-Library).fb2.zip")] = "Book (Z-Library).FB2.ZIP"
+            for name in names:
+                (root / name).write_bytes(b"bytes of " + name.encode())
+            # A taken name blocks only the file with the same full extension.
+            (root / "Book.epub").write_bytes(b"existing")
+            report = root / "reports" / "report.csv"
+
+            outcomes, error = run_renames(plan_renames([root / name for name in names]), report)
+
+            self.assertIsNone(error)
+            blocked = [plan.source.name for plan in outcomes if plan.status != "renamed"]
+            self.assertEqual(blocked, ["Book (Z-Library).epub"])
+            self.assertEqual((root / "Book.epub").read_bytes(), b"existing")
+            self.assertEqual((root / "Book.FB2.ZIP").read_bytes(), b"bytes of Book (Z-Library).FB2.ZIP")
+
+            undo_plans, warnings = load_undo_plans(report)
+            self.assertEqual(warnings, [])
+            self.assertEqual({plan.status for plan in apply_renames(undo_plans)}, {"renamed"})
+            for name in names:
+                self.assertEqual((root / name).read_bytes(), b"bytes of " + name.encode())
 
     def test_collision_is_skipped_without_overwriting_the_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -618,7 +830,7 @@ class SmokeTestFlagTest(unittest.TestCase):
 
     def setUp(self):
         self.data_dir = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: __import__("shutil").rmtree(self.data_dir, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.data_dir, ignore_errors=True))
         for patcher in (mock.patch.object(inv, "app_data_dir", lambda: self.data_dir),
                         mock.patch.object(inv, "SMOKE_TEST_MS", 50)):
             patcher.start()
@@ -652,8 +864,8 @@ class AppTestCase(unittest.TestCase):
     def setUp(self):
         self.data_dir = Path(tempfile.mkdtemp())
         self.library = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: __import__("shutil").rmtree(self.data_dir, ignore_errors=True))
-        self.addCleanup(lambda: __import__("shutil").rmtree(self.library, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.data_dir, ignore_errors=True))
+        self.addCleanup(lambda: shutil.rmtree(self.library, ignore_errors=True))
         patcher = mock.patch.object(inv, "app_data_dir", lambda: self.data_dir)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -768,6 +980,41 @@ class AppTest(AppTestCase):
         self.assertEqual([self.app.tree.item(iid, "tags")[0] for iid in rows],
                          ["even", "odd", "even", "odd", "even", "odd"])
 
+    def test_rows_with_tcl_syntax_in_their_names_are_shown_literally(self):
+        names = ["a {b} [exit] $x.epub", "b; exit.epub", "c {.epub", "d }.epub", "e  two  spaces.epub", "f Ğüş 日本.epub"]
+        for index, name in enumerate(names):
+            write_zip(self.library / name, f"entry{index}")
+        self.scan()
+        self.assertEqual(sorted(self.table_names()), names)
+
+        # Updating and restriping the same rows goes through the other two row procedures.
+        for path in self.app.records:
+            self.app._mark_path_dirty(path)
+        self.app._sort_by("name")
+        self.assertEqual(self.table_names(), names)
+        self.assertEqual([self.app.tree.item(iid, "tags")[0] for iid in self.app.tree.get_children()],
+                         ["even", "odd"] * 3)
+
+    def test_a_tick_changes_all_rows_and_draws_progress_with_few_tk_calls(self):
+        self.app.is_scanning = True
+        self.app._refresh_table(full=True)
+        for index in range(1, 201):
+            path = self.library / f"{index}.mobi"
+            self.app._queue.put(("file", inv._base_record(path)))
+            self.app._queue.put(("inspect_progress", (index, 200)))
+
+        with mock.patch.object(self.app, "_change_rows", wraps=self.app._change_rows) as changes, \
+                mock.patch.object(self.app, "_set_status", wraps=self.app._set_status) as status:
+            self.app._poll_worker_queue()
+
+        self.assertEqual(len(self.table_names()), 200)
+        self.assertEqual(sum(1 for call in changes.call_args_list if call.args[1]), 1)
+        status.assert_called_once_with("status_scanning", current=200, total=200)
+        self.assertEqual(float(self.app.progress.cget("value")), 200)
+        self.assertEqual([self.app.tree.item(iid, "tags")[0] for iid in self.app.tree.get_children()],
+                         ["even", "odd"] * 100)
+        self.app.is_scanning = False
+
     def test_sorted_view_adds_scan_rows_at_most_once_per_interval(self):
         (self.library / "a.pdf").write_bytes(b"1")
         self.scan()
@@ -829,6 +1076,118 @@ class AppTest(AppTestCase):
         self.assertEqual(header[-1], "Size (bytes)")
         self.assertEqual(row[-1], "5")
 
+    def add_mixed_library(self) -> None:
+        write_zip(self.library / "Comic (Z-Library).cbz", "1.jpg", "2.jpg")
+        write_zip(self.library / "Novel (Z-Library).epub", "mimetype")
+        write_zip(self.library / "Story (Z-Library).FB2.ZIP", "story.fb2")
+        (self.library / "Kindle.azw3").write_bytes(b"kindle")
+        (self.library / "Broken.epub").write_bytes(b"not a zip")
+
+    def cells(self, column: str) -> dict:
+        return {self.app.tree.set(iid, "name"): self.app.tree.set(iid, column)
+                for iid in self.app.tree.get_children()}
+
+    def export(self) -> list:
+        destination = self.data_dir / "export.csv"
+        with mock.patch.object(inv.filedialog, "asksaveasfilename", return_value=str(destination)):
+            self.app._export_csv()
+        with destination.open(encoding="utf-8-sig", newline="") as stream:
+            return list(csv.DictReader(stream, delimiter=resolve_csv_delimiter("auto", "en")))
+
+    def choose_format(self, label: str) -> None:
+        self.app.format_combo.set(label)
+        self.app._on_format_filter_change()
+
+    def test_blank_page_counts_are_not_shown_as_problems(self):
+        self.add_mixed_library()
+        self.scan()
+
+        self.assertEqual(self.cells("format"), {
+            "Comic (Z-Library).cbz": "CBZ", "Novel (Z-Library).epub": "EPUB", "Story (Z-Library).FB2.ZIP": "FB2.ZIP",
+            "Kindle.azw3": "AZW3", "Broken.epub": "EPUB"})
+        self.assertEqual(self.cells("pages"), {
+            "Comic (Z-Library).cbz": "2", "Novel (Z-Library).epub": "", "Story (Z-Library).FB2.ZIP": "",
+            "Kindle.azw3": "", "Broken.epub": "Corrupted"})
+        problems = self.cells("problem")
+        self.assertTrue(problems.pop("Broken.epub"))
+        self.assertEqual(set(problems.values()), {""})
+        self.assertIn("1 corrupted · 0 unreadable", self.app.lbl_status.cget("text"))
+        for iid in self.app.tree.get_children():
+            if self.app.tree.set(iid, "name") != "Broken.epub":
+                self.assertEqual(len(self.app.tree.item(iid, "tags")), 1)  # Only the row stripe.
+
+        exported = {row["File name"]: (row["Format"], row["Pages"], row["Problem"]) for row in self.export()}
+        self.assertEqual(exported["Kindle.azw3"], ("AZW3", "", ""))
+        self.assertEqual(exported["Comic (Z-Library).cbz"], ("CBZ", "2", ""))
+
+    def test_format_filter_limits_search_export_and_cleanup(self):
+        self.add_mixed_library()
+        self.scan()
+        self.assertEqual(self.app.format_combo.cget("values"), ("All formats", "EPUB", "AZW3", "FB2.ZIP", "CBZ"))
+
+        self.choose_format("EPUB")
+        self.assertEqual(sorted(self.table_names()), ["Broken.epub", "Novel (Z-Library).epub"])
+        self.assertEqual(sorted(row["File name"] for row in self.export()), ["Broken.epub", "Novel (Z-Library).epub"])
+        self.app.search_var.set("z-library")
+        self.app._apply_search()
+        self.assertEqual(self.table_names(), ["Novel (Z-Library).epub"])
+        with mock.patch.object(self.app, "_show_rename_preview") as preview:
+            self.app._open_filename_cleaner()
+        self.assertEqual([plan.source.name for plan in preview.call_args.args[0]], ["Novel (Z-Library).epub"])
+
+        # The choice survives a language change, and a new scan starts with every format again.
+        self.app.language_var.set("tr")
+        self.app._on_language_change()
+        self.assertEqual(self.app.format_combo.get(), "EPUB")
+        self.assertEqual(self.app.format_combo.cget("values")[0], "Tüm biçimler")
+        self.scan()
+        self.assertEqual(self.app.format_combo.get(), "Tüm biçimler")
+        self.assertEqual(len(self.table_names()), 5)
+
+    def test_view_bar_fits_the_smallest_window_in_every_language(self):
+        for language in inv.TRANSLATIONS:
+            self.app.current_lang = language
+            self.app._update_language()
+            self.root.update_idletasks()
+            # Text grows a little more than the window at 125 % display scaling, so keep 3 % spare.
+            self.assertLessEqual(self.app.format_combo.master.winfo_reqwidth(), self.root.minsize()[0] * 0.97,
+                                 language)
+
+    def test_sorting_by_format_groups_the_rows(self):
+        self.add_mixed_library()
+        self.scan()
+        self.app._sort_by("format")
+        self.assertEqual(list(self.cells("format").values()), ["AZW3", "CBZ", "EPUB", "EPUB", "FB2.ZIP"])
+
+    def test_settings_and_undo_reports_from_pdf_only_versions_still_work(self):
+        old_settings = {"language": "tr", "csv_separator": "semicolon", "last_export_dir": str(self.library),
+                        "geometry": "1180x760+40+40"}
+        (self.data_dir / "settings.json").write_text(json.dumps(old_settings), encoding="utf-8")
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(destroy_root, root)
+        app = inv.PDFInventoryApp(root)
+        self.assertEqual((app.current_lang, app.csv_separator, app.last_export_dir),
+                         ("tr", "semicolon", str(self.library)))
+        app._save_settings()
+        self.assertEqual(set(json.loads((self.data_dir / "settings.json").read_text(encoding="utf-8"))),
+                         set(old_settings))
+
+        # Copied from a report written by MVP 1.0.1.
+        (self.library / "Book.PDF").write_bytes(b"bytes")
+        report = self.data_dir / "rename_reports" / "pdf_filename_cleaner_20261101_151258.csv"
+        report.parent.mkdir()
+        report.write_text("\ufeffStatus,Marker,Source,Destination,Detail\r\n"
+                          f"renamed,Z-Library,{self.library / 'Book (Z-Library).PDF'},{self.library / 'Book.PDF'},"
+                          "Renamed safely\r\n", encoding="utf-8", newline="")
+        with mock.patch.object(inv.filedialog, "askopenfilename", return_value=str(report)), \
+                mock.patch.object(app, "_show_rename_preview") as preview:
+            app._open_cleanup_undo()
+        plans, action = preview.call_args.args[:2]
+        self.assertEqual((action, [plan.status for plan in plans]), ("undo", ["ready"]))
+        apply_renames(plans)
+        self.assertEqual((self.library / "Book (Z-Library).PDF").read_bytes(), b"bytes")
+
     def test_each_launch_starts_in_the_program_folder_not_the_last_one(self):
         settings = self.data_dir / "settings.json"
         settings.write_text(json.dumps({"target_directory": str(self.library)}), encoding="utf-8")
@@ -873,7 +1232,7 @@ class AppTest(AppTestCase):
             self.app.resource_level_var.set("high")
             self.app._on_resource_level_change()
             text = self.app.lbl_status.cget("text")
-            self.assertTrue(text.startswith("Inspecting PDFs: 3/10"))
+            self.assertTrue(text.startswith("Inspecting books: 3/10"))
             self.assertIn("Speed increased to High", text)
             self.assertEqual(self.app.resource_governor.level, "high")
 
@@ -886,7 +1245,7 @@ class AppTest(AppTestCase):
             self.assertIn("Speed lowered to Low", self.app.lbl_status.cget("text"))
 
             self.app._expire_resource_notice()
-            self.assertEqual(self.app.lbl_status.cget("text"), "Inspecting PDFs: 4/10")
+            self.assertEqual(self.app.lbl_status.cget("text"), "Inspecting books: 4/10")
             self.app.resource_governor.set_level("medium")
         self.app.is_scanning = False
 
@@ -931,7 +1290,7 @@ class AppTest(AppTestCase):
         self.assertFalse(self.app.progress.winfo_manager())
 
         self.scan()
-        self.assertIn("No PDF files", self.app.empty_hint.cget("text"))
+        self.assertIn("No ebook files", self.app.empty_hint.cget("text"))
         (self.library / "a.pdf").write_bytes(b"a")
         self.scan()
 
