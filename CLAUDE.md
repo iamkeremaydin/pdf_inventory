@@ -9,7 +9,7 @@ python -m compileall -q pdf_inventory.py test_pdf_inventory.py
 python -m unittest -v
 ```
 
-Run both before calling a change done. CI (`.github/workflows/tests.yml`) runs them on Windows with Python 3.10–3.13 and on Windows and Ubuntu with `pypdf==6.21.4`, so keep code working on Python 3.10, with and without `pypdf`, and on non-Windows paths.
+Run both before calling a change done. For a change to scan or table speed, compare versions with `benchmark_pdf_inventory.py` (see `docs/CONTRIBUTING.md`). CI (`.github/workflows/tests.yml`) runs them on Windows with Python 3.10–3.13 and on Windows and Ubuntu with `pypdf==6.21.4`, so keep code working on Python 3.10, with and without `pypdf`, and on non-Windows paths.
 
 ## Rules that protect users
 
@@ -30,7 +30,7 @@ Run both before calling a change done. CI (`.github/workflows/tests.yml`) runs t
 
 ## Working efficiently in this repo
 
-- `pdf_inventory.py` is about 2,600 lines. Use Grep to find the function you need and read only that range; don't read the whole file.
+- `pdf_inventory.py` is about 2,800 lines. Use Grep to find the function you need and read only that range; don't read the whole file.
 - For a broad exploration across the file, use a subagent and keep only its summary in the main thread.
 - When running tests to find a failure, look at the failing tests only (e.g. filter the output for `FAIL|ERROR`), not the full verbose log.
 - Choose the model and effort level at the start of a session. Sonnet suits routine fixes; use Opus for scan-pipeline concurrency or rename-safety changes.

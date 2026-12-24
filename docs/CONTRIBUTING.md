@@ -14,6 +14,14 @@ python -m unittest -v
 
 Both run in GitHub Actions for pull requests and pushes to `main`: on Windows with Python 3.10–3.13, plus Windows and Ubuntu jobs with `pypdf` installed. Keep the code working on Python 3.10, with and without `pypdf`, and on non-Windows paths.
 
+## Measure speed
+
+```bash
+python benchmark_pdf_inventory.py --app before=old_version.py --app after=pdf_inventory.py
+```
+
+This generates a repeatable 10,000-file library in a temporary folder, scans it through the real window and prints a comparison table. The result fingerprint must be the same for both versions. Use `--files 2000` for a quick check, and `--mix pdf` or `--mix no-pdf` to look at one kind of library.
+
 ## Ground rules
 
 - Never overwrite or lose a file. Filename cleanup previews first, skips collisions and writes a report before renaming.

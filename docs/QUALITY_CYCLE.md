@@ -8,12 +8,13 @@ The app is a local, portable desktop utility. It does not collect analytics or s
 
 | Area | Current measure | Target | Evidence source |
 | --- | --- | --- | --- |
-| Scan responsiveness | At most 4 active file tasks and 8 submitted tasks; a PDF parse is abandoned after 120 s | Keep the interface responsive on large folders | Unit tests and manual scan |
-| Table responsiveness at 10,000 rows | Idle tick 0 ms; search keystroke 26 ms; sort 3 ms | Idle < 2 ms; keystroke < 150 ms | Timing probe in `PDF_INVENTORY_ANALYSIS.md` §7 |
+| Scan responsiveness | 1 to 16 active file tasks, depending on resource level and processor (Low 1–2, Medium 2–6, High 4–16), and at most twice as many submitted; inspecting a file is abandoned after 120 s | Keep the interface responsive on large folders | Unit tests; `benchmark_pdf_inventory.py` |
+| Scan speed at 10,000 mixed files | 59 s median (44 to 63 s) at Medium on the test laptop; 83 s before Iteration 10 | No slower release to release | `benchmark_pdf_inventory.py` |
+| Table responsiveness at 10,000 rows | Idle tick 0 ms; first search 66 ms, search keystroke 18 ms and sort 67 ms, right after a scan | Idle < 2 ms; keystroke < 150 ms | `benchmark_pdf_inventory.py`; idle tick from the probe in `PDF_INVENTORY_ANALYSIS.md` §7 |
 | UI memory pressure | At most 512 pending worker-to-UI events | No unbounded event backlog | Unit test and code review |
 | Scan correctness | Junctions not followed; system names skipped only below a drive root; hard links count once | Zero repeated files and zero lost library folders | Unit tests |
 | Rename safety | Preview first; no overwrites; every run journaled and reported; undo from any report | Zero overwritten files; every completed rename recoverable | Unit tests |
-| Core correctness | 48 unit tests; Windows 3.10–3.13, plus Windows and Ubuntu jobs with pypdf | Pass on every pull request and `main` push | GitHub Actions |
+| Core correctness | 85 unit tests (1 skipped with pypdf installed, 3 without); Windows 3.10–3.13, plus Windows and Ubuntu jobs with pypdf | Pass on every pull request and `main` push | GitHub Actions |
 | User friction | Not yet measured | Record a short task-completion check before workflow changes | Manual usability check |
 
 ## Iteration record
@@ -179,6 +180,64 @@ This iteration and Iteration 5 were done together at the maintainer's request. T
 - **Rollback:** Delete the v1.0.1 release and tag; revert the commit.
 - **Review date:** 2026-11-25.
 
+### Iteration 9 — all common ebook formats
+
+- **Owner:** Repository maintainer.
+- **Reason:** The app listed only PDFs, but users' libraries mix formats.
+- **Change:**
+  - One table, `BOOK_FORMATS`, defines the 17 supported extensions. Discovery, inspection, the filter and the filename cleaner all use it through `split_book_name`, which keeps `.fb2.zip` in one piece.
+  - A Format column, also in the CSV export, and a format list that combines with the search box and **Duplicates only**. It is not saved.
+  - CBZ files show their number of images. Other non-PDF formats have a blank Pages cell, which is not a problem state.
+  - EPUB, CBZ and FB2.ZIP files are marked Corrupted when they are not valid ZIP archives. Other formats are reported only when they cannot be read.
+  - Text files, office files, `.pdb` and plain `.zip` are left out, because most are not books.
+- **Acceptance:**
+  - Every format is found in any letter case, and duplicates, search, cleanup and undo work for all of them.
+  - Cleanup keeps the full extension. Old settings and undo reports still work.
+  - PDF results do not change.
+- **Rollout:** Unit tests, screenshots in both languages at the smallest window size, then a scan of the real library by the maintainer.
+- **Verification result:**
+  - Old and new cleaner agree on 48,115 random tagged PDF names.
+  - Screenshots showed the new list cutting off the Turkish **Adları temizle…** button at the smallest window size. The search box is now narrower, and a test covers it.
+  - Not yet verified: Python 3.10–3.12, Linux and macOS (CI), and the real library.
+- **Known limit:** Only the ZIP directory is checked, so damage inside one chapter or page is not found. DRM-protected Kindle files are not flagged.
+- **Rollback:** Revert the iteration commit. Undo non-PDF cleanups first, because older versions reject those report rows.
+- **Review date:** 2027-01-31.
+
+### Iteration 10 — faster large scans
+
+- **Owner:** Repository maintainer.
+- **Reason:** More formats mean more files. A profile showed that most of a scan is `pypdf` parsing, which runs on one processor core at a time however many threads there are, and that the window froze while it waited for those threads.
+- **Change:** One commit each, so a slowdown can be traced.
+  - **Table updates in one call per tick.** Every call into Tk waits for the scan threads. New rows, changed rows and stripes now go in one call each, and only the newest progress is drawn.
+  - **PDFs up to 8 MB are parsed from memory.** Thousands of tiny file reads per PDF made the threads wait on each other. `InMemoryFile` rejects impossible positions as a real file does, so damaged PDFs are reported as before.
+  - **Files are opened once.** Size and date come from the open file.
+  - **Plain ASCII names skip accent stripping** when search keys are built.
+- **Tried and dropped, no measurable gain:** a cheaper wait for finished tasks. Not needed: starting inspection during discovery, which takes well under a second for 10,000 files.
+- **Acceptance:** A lower total scan time and shorter freezes at 10,000 files, with identical results.
+- **Benchmark:** 10,000 generated files (567 MB, 17 extensions, 40 % PDF), 3 runs per version taking turns, Medium level (6 threads), 12 logical processors, Python 3.13, pypdf 6.21.4, Windows 11. "Before" is Iteration 9. Values are medians, with the fastest and slowest run in brackets.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Total scan time | 83.4 s (63.1 to 98.3) | 58.9 s (44.5 to 63.1) |
+| Longest window freeze | 3105 ms (943 to 3274) | 482 ms (167 to 813) |
+| Time to first row | 0.46 s (0.46 to 0.52) | 0.39 s (0.24 to 1.03) |
+| Peak memory | 138 MB (137 to 142) | 124 MB (124 to 132) |
+| First search after a scan | 204 ms (198 to 514) | 66 ms (43 to 67) |
+| Search keystroke | 16 ms (16 to 23) | 18 ms (12 to 20) |
+| Sort | 66 ms (64 to 241) | 67 ms (54 to 69) |
+
+  Time to first row, search keystroke and sort did not change beyond run-to-run variation.
+
+- **Verification result:**
+  - The result fingerprint is the same before and after: every size, page count, duplicate group and problem text.
+  - The original version and this one report 14,345 randomly damaged PDFs identically. The first in-memory version did not; a test now covers it.
+  - The other levels gain too (2,000 files, 2 runs): Low 29.4 s to 24.9 s, High 13.0 s to 10.0 s. The longest freeze fell from 1.5 s and 5.5 s to 0.3 s at both.
+  - PDF-only library (1,000 files, 2 runs): 16.3 s in MVP 1.0.1, 14.4 s after Iteration 9 and 11.2 s after Iteration 10, so adding formats did not slow PDF scans.
+- **Known limit:** The generated files are small and already in the file cache, so this measures the app, not the disk or network. The test laptop changes its clock speed, so ranges are wide.
+- **Next decisions:** O10 and O11 in the backlog now have measured gains.
+- **Rollback:** Revert the commit of the change in question.
+- **Review date:** 2027-01-31.
+
 ## Filename cleaner history
 
 Before Iteration 5, the cleaner was a separate script with its own quality log (`PDF_CLEANER_QUALITY.md`, removed with the script; see the git history).
@@ -209,8 +268,8 @@ Scoring follows `PDF_INVENTORY_ANALYSIS.md` (same folder) §5:
 | ID | Hypothesis | Owner | Score | Success metric | Decision |
 | --- | --- | --- | --- | --- | --- |
 | O9 | Reading PDF title and author lets users search by them | Repository maintainer | 2 | Users find books by title or author | Validate demand first |
-| O10 | Caching results between scans makes rescans fast | Repository maintainer | 0.67 | A rescan of 10,000 unchanged files takes < 10 % of the first scan | Profile a 10,000-file library first |
-| O11 | Inspecting in separate processes would also free the worker a stuck parse occupies | Repository maintainer | 0.67 | A stuck parse costs no capacity | Wait for a real stuck file; the 120 s watchdog covers the visible symptom |
+| O10 | Caching results between scans makes rescans fast | Repository maintainer | 2 | A rescan of 10,000 unchanged files takes < 10 % of the first scan | Needs a decision. Measured upper bound at 10,000 files: a repeat scan takes 4.4 s instead of 87 s with PDFs (5 %), and about 3 s instead of 10 to 14 s without PDFs (22 to 30 %) |
+| O11 | Parsing PDFs in separate processes uses all processor cores, and frees the worker a stuck parse occupies | Repository maintainer | 1.33 | PDF parsing at least twice as fast; a stuck parse costs no capacity | Needs a decision. Measured with 6 workers on 1,200 PDFs, start-up included: 5.9 to 8.3 s in processes, 13.7 to 25.5 s in threads. Expected costs: more memory per worker, and testing in the packaged Windows, macOS and Linux builds |
 | E | Cleaning tag variants such as `-z-lib.org_` helps more libraries | Repository maintainer | 0.67 | Variant names cleaned with zero false-positive renames in preview | Wait for more examples (2 of 159 today) |
 | F | Choosing which tag to remove helps mixed libraries | Repository maintainer | 2 | Fewer unintended exclusions | Wait for a real example |
 | G | A signed standalone executable reduces setup friction | Repository maintainer | 1.33 | Faster first successful run | Needs a release and signing decision |
