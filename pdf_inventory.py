@@ -616,6 +616,19 @@ def failed_record(path: Path, error: str) -> dict[str, Any]:
     return record
 
 
+class InMemoryFile(io.BytesIO):
+    """A file's content in memory that rejects impossible positions the way a real file does.
+
+    BytesIO raises ValueError or stops at the start instead. pypdf reacts differently to each, so
+    without this a damaged PDF could be reported differently depending on its size.
+    """
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        if offset < 0 and (whence == 0 or offset + (self.tell() if whence == 1 else len(self.getbuffer())) < 0):
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+        return io.BytesIO.seek(self, offset, whence)
+
+
 def inspect_pdf(path: Path) -> dict[str, Any]:
     """Inspect one PDF without touching Tk; safe to call from a worker thread."""
     record = _base_record(path)
@@ -629,7 +642,7 @@ def inspect_pdf(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as stream:
             _apply_stat(record, os.fstat(stream.fileno()))
-            source = io.BytesIO(stream.read()) if record["size_bytes"] <= PDF_IN_MEMORY_BYTES else stream
+            source = InMemoryFile(stream.read()) if record["size_bytes"] <= PDF_IN_MEMORY_BYTES else stream
             reader = PdfReader(source, strict=False)  # type: ignore[misc,operator]
             if reader.is_encrypted:
                 try:

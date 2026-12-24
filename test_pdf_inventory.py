@@ -321,6 +321,44 @@ class InspectionTest(unittest.TestCase):
                 self.assertEqual((record["page_state"], record["pages"]), ("ok", 1))
                 self.assertEqual(isinstance(reader.call_args.args[0], io.BytesIO), in_memory)
 
+    def test_a_file_in_memory_rejects_the_same_positions_as_a_real_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "a.pdf"
+            path.write_bytes(b"0123456789")
+            with path.open("rb") as real:
+                memory = inv.InMemoryFile(path.read_bytes())
+                for start in (0, 4):
+                    for offset, whence in ((-1, 0), (0, 0), (50, 0), (-4, 1), (-5, 1), (3, 1), (-10, 2), (-11, 2)):
+                        outcomes = []
+                        for stream in (real, memory):
+                            stream.seek(start)
+                            try:
+                                outcomes.append((stream.seek(offset, whence), stream.read(2)))
+                            except OSError as exc:
+                                outcomes.append(str(exc))
+                        self.assertEqual(outcomes[0], outcomes[1], (start, offset, whence))
+
+    @unittest.skipUnless(inv.PYPDF_AVAILABLE, "pypdf is not installed")
+    def test_a_damaged_pdf_is_reported_the_same_from_memory_and_in_place(self):
+        from pypdf import PdfWriter
+
+        buffer = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=200)
+        writer.write(buffer)
+        content = buffer.getvalue()
+        previous = [content.replace(b"/Size", b"/Prev %d /Size" % offset, 1) for offset in (1, -1)]
+        with tempfile.TemporaryDirectory() as directory:
+            for name, damaged in (("Prev 1", previous[0]), ("Prev -1", previous[1]), ("cut", content[:-60])):
+                path = Path(directory) / "damaged.pdf"
+                path.write_bytes(damaged)
+                outcomes = []
+                for limit in (inv.PDF_IN_MEMORY_BYTES, -1):
+                    with mock.patch.object(inv, "PDF_IN_MEMORY_BYTES", limit):
+                        record = inspect_pdf(path)
+                    outcomes.append((record["page_state"], record["pages"], record["error"]))
+                self.assertEqual(outcomes[0], outcomes[1], name)
+
     @unittest.skipIf(inv.PYPDF_AVAILABLE, "pypdf is installed")
     def test_pages_are_unavailable_without_pypdf(self):
         with tempfile.TemporaryDirectory() as directory:
