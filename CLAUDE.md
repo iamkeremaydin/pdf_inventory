@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-A single-file Tkinter desktop app (`pdf_inventory.py`) that scans folders for PDFs, finds duplicates, exports CSV and cleans download-site tags out of filenames. Tests live in `test_pdf_inventory.py`. User-facing behavior is documented in `docs/USER_GUIDE.md`; `README.md` stays short (what it is, install, run).
+A single-file Tkinter desktop app (`pdf_inventory.py`) that scans folders for PDFs and other ebooks, finds duplicates, exports CSV and cleans download-site tags out of filenames. Tests live in `test_pdf_inventory.py`. User-facing behavior is documented in `docs/USER_GUIDE.md`; `README.md` stays short (what it is, install, run).
 
 ## Commands
 
@@ -16,7 +16,8 @@ Run both before calling a change done. CI (`.github/workflows/tests.yml`) runs t
 - **Never overwrite or lose a file.** Filename cleanup must preview first, skip collisions, and append each rename to its report as it happens. If the report cannot be written, rename nothing.
 - **Stay portable.** Everything the app writes goes into `pdf_inventory_data` next to the program, resolved through `program_dir()`. Never read or write `%APPDATA%`, `XDG_CONFIG_HOME` or `~/Library`, and add no hidden fallback location.
 - **Keep scan results correct.** Do not follow symlinks or junctions; skip OS folder names only directly below a drive root; hard links count as one file.
-- **Keep the UI responsive.** The scan pipeline (`discover_pdfs`, `scan_folder`, `bounded_map`, `inspect_pdf`) stays Tk-free and bounded. Worker threads never touch Tk; they send events through the bounded queue.
+- **Keep the UI responsive.** The scan pipeline (`discover_books`, `scan_folder`, `bounded_map`, `inspect_book`) stays Tk-free and bounded. Worker threads never touch Tk; they send events through the bounded queue.
+- **One format list.** Supported extensions live only in `BOOK_FORMATS`; split names with `split_book_name`, never `Path.suffix`, because of `.fb2.zip`.
 - **No telemetry or network calls.** Problems go to the local rotating log.
 - **No destructive features** (deleting or moving duplicates) without an explicit decision; see the backlog in `docs/QUALITY_CYCLE.md`.
 

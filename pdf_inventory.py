@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PDF Master Suite - responsive PDF inventory for Windows, macOS and Linux.
+"""PDF Master Suite - responsive PDF and ebook inventory for Windows, macOS and Linux.
 
 Open-source project by Kerem Aydın (https://keremaydin.net).
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import errno
 import hashlib
 import json
 import locale
@@ -24,6 +25,7 @@ import threading
 import time
 import unicodedata
 import webbrowser
+import zipfile
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass, replace
@@ -70,7 +72,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "search_hint": "Search name, folder or path…",
         "clear": "Clear",
         "duplicates_only": "Duplicates only",
+        "all_formats": "All formats",
+        "format_hint": "Show only the selected format",
         "col_name": "File name",
+        "col_format": "Format",
         "col_folder": "Folder",
         "col_size": "Size",
         "col_pages": "Pages",
@@ -78,13 +83,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "col_duplicate": "Duplicate",
         "col_path": "Full path",
         "status_ready": "Ready. Select a folder and start a scan.",
-        "status_discovering": "Discovering… {files} PDFs found in {folders} folders.",
-        "status_scanning": "Inspecting PDFs: {current}/{total}",
+        "status_discovering": "Discovering… {files} books found in {folders} folders.",
+        "status_scanning": "Inspecting books: {current}/{total}",
         "status_hashing_quick": "Checking duplicate candidates (quick hash): {current}/{total}",
         "status_hashing_full": "Verifying possible duplicates (SHA-256): {current}/{total}",
-        "status_done": "Done: {count} PDFs · {duplicates} duplicate files in {groups} groups ({reclaimable} reclaimable) · {corrupt} corrupted · {errors} unreadable · {skipped} folders skipped.",
-        "status_cancelled": "Cancelled: {count} PDFs collected · {duplicates} duplicates confirmed.",
-        "status_no_pdf": "No PDF files were found in the selected folder.",
+        "status_done": "Done: {count} books · {duplicates} duplicate files in {groups} groups ({reclaimable} reclaimable) · {corrupt} corrupted · {errors} unreadable · {skipped} folders skipped.",
+        "status_cancelled": "Cancelled: {count} books collected · {duplicates} duplicates confirmed.",
+        "status_no_books": "No ebook files were found in the selected folder.",
         "status_cancelling": "Cancelling… finishing active file operations.",
         "status_exported": "Exported {count} visible rows to {path}",
         "status_scan_error": "Scan failed: {error}",
@@ -140,7 +145,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "level_low": "Low",
         "level_medium": "Medium",
         "level_high": "High",
-        "tool_clean": "Clean PDF filenames…",
+        "tool_clean": "Clean book filenames…",
         "tool_undo": "Undo a filename cleanup…",
         "btn_clean": "Clean names…",
         "btn_export": "Export CSV",
@@ -153,9 +158,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "about_title": "About PDF Master Suite",
         "about_text": "PDF Master Suite — Inventory\n\nAn open-source project coded by Kerem Aydın.\nhttps://keremaydin.net",
         "credit": "Open-source project by Kerem Aydın · keremaydin.net",
-        "clean_title": "Clean PDF filenames",
-        "clean_intro": "Removes the “(Z-Library)” and “(z-library.sk, 1lib.sk, z-lib.sk)” tags from the end of PDF names among the {total} visible rows. Only names change; file contents are never modified. A report is saved so you can undo the renames with Tools → Undo a filename cleanup.",
-        "clean_none": "None of the {total} visible PDF names ends with a supported Z-Library tag.",
+        "clean_title": "Clean book filenames",
+        "clean_intro": "Removes the “(Z-Library)” and “(z-library.sk, 1lib.sk, z-lib.sk)” tags from the end of book names among the {total} visible rows. Only names change; file contents are never modified. A report is saved so you can undo the renames with Tools → Undo a filename cleanup.",
+        "clean_none": "None of the {total} visible book names ends with a supported Z-Library tag.",
         "clean_apply": "Rename {count} files",
         "clean_done": "Renamed {renamed} of {total} files.\n\nUndo report:\n{report}",
         "undo_title": "Undo a filename cleanup",
@@ -179,8 +184,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "cancel": "Cancel",
         "msg_report_error": "The rename report could not be created, so no files were renamed:\n{error}",
         "msg_report_final_error": "Files were renamed, but the report could not be saved:\n{error}\n\nThe renamed files are listed in the log file:\n{log}",
-        "status_renamed": "Renamed {count} PDF filenames. Undo report saved.",
-        "status_restored": "Restored {count} PDF filenames.",
+        "status_renamed": "Renamed {count} book filenames. Undo report saved.",
+        "status_restored": "Restored {count} book filenames.",
     },
     "tr": {
         "title": "PDF Master Suite — Envanter",
@@ -198,7 +203,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "search_hint": "Ad, klasör veya yolda ara…",
         "clear": "Temizle",
         "duplicates_only": "Yalnızca yinelenenler",
+        "all_formats": "Tüm biçimler",
+        "format_hint": "Yalnızca seçilen biçimi göster",
         "col_name": "Dosya adı",
+        "col_format": "Biçim",
         "col_folder": "Klasör",
         "col_size": "Boyut",
         "col_pages": "Sayfa",
@@ -206,13 +214,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "col_duplicate": "Yinelenen",
         "col_path": "Tam yol",
         "status_ready": "Hazır. Bir klasör seçip taramayı başlatın.",
-        "status_discovering": "Dosyalar aranıyor… {folders} klasörde {files} PDF bulundu.",
-        "status_scanning": "PDF'ler inceleniyor: {current}/{total}",
+        "status_discovering": "Dosyalar aranıyor… {folders} klasörde {files} kitap bulundu.",
+        "status_scanning": "Kitaplar inceleniyor: {current}/{total}",
         "status_hashing_quick": "Yinelenen adayları hızlı hash ile kontrol ediliyor: {current}/{total}",
         "status_hashing_full": "Olası kopyalar SHA-256 ile doğrulanıyor: {current}/{total}",
-        "status_done": "Tamamlandı: {count} PDF · {groups} grupta {duplicates} yinelenen dosya ({reclaimable} kazanılabilir) · {corrupt} bozuk · {errors} okunamadı · {skipped} klasör atlandı.",
-        "status_cancelled": "İptal edildi: {count} PDF toplandı · {duplicates} yinelenen dosya doğrulandı.",
-        "status_no_pdf": "Seçilen klasörde PDF bulunamadı.",
+        "status_done": "Tamamlandı: {count} kitap · {groups} grupta {duplicates} yinelenen dosya ({reclaimable} kazanılabilir) · {corrupt} bozuk · {errors} okunamadı · {skipped} klasör atlandı.",
+        "status_cancelled": "İptal edildi: {count} kitap toplandı · {duplicates} yinelenen dosya doğrulandı.",
+        "status_no_books": "Seçilen klasörde e-kitap bulunamadı.",
         "status_cancelling": "İptal ediliyor… devam eden dosya işlemleri tamamlanıyor.",
         "status_exported": "{count} görünür satır {path} konumuna aktarıldı.",
         "status_scan_error": "Tarama başarısız: {error}",
@@ -268,7 +276,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "level_low": "Düşük",
         "level_medium": "Orta",
         "level_high": "Yüksek",
-        "tool_clean": "PDF dosya adlarını temizle…",
+        "tool_clean": "Kitap dosya adlarını temizle…",
         "tool_undo": "Dosya adı temizliğini geri al…",
         "btn_clean": "Adları temizle…",
         "btn_export": "CSV olarak aktar",
@@ -281,9 +289,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "about_title": "PDF Master Suite hakkında",
         "about_text": "PDF Master Suite — Envanter\n\nKerem Aydın tarafından kodlanmış açık kaynaklı bir projedir.\nhttps://keremaydin.net",
         "credit": "Kerem Aydın tarafından geliştirilen açık kaynaklı proje · keremaydin.net",
-        "clean_title": "PDF dosya adlarını temizle",
-        "clean_intro": "Görünen {total} satırdaki PDF adlarının sonundaki “(Z-Library)” ve “(z-library.sk, 1lib.sk, z-lib.sk)” etiketlerini kaldırır. Yalnızca adlar değişir; dosya içerikleri asla değiştirilmez. Yeniden adlandırmaları Araçlar → Dosya adı temizliğini geri al ile geri alabilmeniz için bir rapor kaydedilir.",
-        "clean_none": "Görünen {total} PDF adından hiçbiri desteklenen bir Z-Library etiketiyle bitmiyor.",
+        "clean_title": "Kitap dosya adlarını temizle",
+        "clean_intro": "Görünen {total} satırdaki kitap adlarının sonundaki “(Z-Library)” ve “(z-library.sk, 1lib.sk, z-lib.sk)” etiketlerini kaldırır. Yalnızca adlar değişir; dosya içerikleri asla değiştirilmez. Yeniden adlandırmaları Araçlar → Dosya adı temizliğini geri al ile geri alabilmeniz için bir rapor kaydedilir.",
+        "clean_none": "Görünen {total} kitap adından hiçbiri desteklenen bir Z-Library etiketiyle bitmiyor.",
         "clean_apply": "{count} dosyayı yeniden adlandır",
         "clean_done": "{total} dosyadan {renamed} tanesi yeniden adlandırıldı.\n\nGeri alma raporu:\n{report}",
         "undo_title": "Dosya adı temizliğini geri al",
@@ -307,12 +315,27 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "cancel": "İptal",
         "msg_report_error": "Yeniden adlandırma raporu oluşturulamadığı için hiçbir dosya yeniden adlandırılmadı:\n{error}",
         "msg_report_final_error": "Dosyalar yeniden adlandırıldı ancak rapor kaydedilemedi:\n{error}\n\nYeniden adlandırılan dosyalar günlük dosyasında listelenir:\n{log}",
-        "status_renamed": "{count} PDF dosya adı değiştirildi. Geri alma raporu kaydedildi.",
-        "status_restored": "{count} PDF dosya adı geri yüklendi.",
+        "status_renamed": "{count} kitap dosyasının adı değiştirildi. Geri alma raporu kaydedildi.",
+        "status_restored": "{count} kitap dosyasının adı geri yüklendi.",
     },
 }
 
 
+# Every file extension the app treats as a book, with the label shown in the Format column. This is
+# the only list of formats: discovery, inspection, the filter and the filename cleaner all use it.
+BOOK_FORMATS: dict[str, str] = {
+    ".pdf": "PDF", ".epub": "EPUB", ".mobi": "MOBI", ".azw": "AZW", ".azw3": "AZW3", ".kfx": "KFX",
+    ".fb2": "FB2", ".fb2.zip": "FB2.ZIP", ".djvu": "DJVU", ".djv": "DJVU", ".cbz": "CBZ", ".cbr": "CBR",
+    ".cb7": "CB7", ".cbt": "CBT", ".chm": "CHM", ".lit": "LIT", ".lrf": "LRF",
+}
+FORMAT_LABELS = tuple(dict.fromkeys(BOOK_FORMATS.values()))
+# Longest first, so a compound extension wins over a shorter one it ends with.
+BOOK_EXTENSIONS = tuple(sorted(BOOK_FORMATS, key=len, reverse=True))
+# Formats that are ZIP archives, so a file without a readable archive directory is corrupted.
+ZIP_FORMATS = {"EPUB", "CBZ", "FB2.ZIP"}
+COMIC_PAGE_EXTENSIONS = (
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".jxl", ".heic",
+)
 # Directories that are almost never useful in an inventory scan. The selected
 # root itself is still scanned even when its name matches one of these entries.
 # Volume bookkeeping folders are skipped wherever they appear.
@@ -339,7 +362,7 @@ NORMAL_PRIORITY_CLASS = 0x20
 # Backpressure prevents a fast scanner from retaining an unbounded number of
 # pending UI updates while the main thread renders a large result set.
 MAX_UI_QUEUE_EVENTS = 512
-# A PDF parse that runs longer than this is reported as unreadable instead of stalling the scan.
+# A file that takes longer than this to inspect is reported as unreadable instead of stalling the scan.
 INSPECT_TIMEOUT_SECONDS = 120
 # Sorted or filtered tables rebuild at most this often while a scan streams in new rows.
 SCAN_TABLE_REFRESH_SECONDS = 1.0
@@ -370,7 +393,7 @@ def resource_profile(level: str, cpus: int | None = None) -> ResourceProfile:
         # One or two threads with small reads and below-normal priority keep the PC responsive.
         return ResourceProfile("low", max(1, min(cpus // 4, 2)), 256 * 1024, True)
     if level == "high":
-        # PDF reads also wait on disk or network, so a few extra threads still help on small CPUs.
+        # File reads also wait on disk or network, so a few extra threads still help on small CPUs.
         return ResourceProfile("high", max(4, min(cpus, 16)), 4 * 1024 * 1024, False)
     return ResourceProfile("medium", max(2, min(cpus // 2, 6)), FULL_HASH_CHUNK, False)
 
@@ -413,6 +436,24 @@ class ResourceGovernor:
         previous, self.profile = self.profile, resource_profile(level, self.cpus)
         if previous.background_priority != self.profile.background_priority:
             apply_process_priority(self.profile.background_priority)
+
+
+def split_book_name(name: str) -> tuple[str, str] | None:
+    """Split a book's filename into its stem and full extension, or return None for other files.
+
+    The extension keeps its spelling, and a compound one such as .fb2.zip stays in one piece.
+    """
+    lowered = name.lower()
+    if not lowered.endswith(BOOK_EXTENSIONS):
+        return None
+    extension = next(ext for ext in BOOK_EXTENSIONS if lowered.endswith(ext))
+    return name[:-len(extension)], name[-len(extension):]
+
+
+def book_format(name: str) -> str:
+    """Return the format label for a filename, or "" when it is not a supported book."""
+    parts = split_book_name(name)
+    return BOOK_FORMATS[parts[1].lower()] if parts else ""
 
 
 def skip_reason(path: Path) -> str | None:
@@ -533,10 +574,13 @@ def _full_hash(path: Path, expected_size: int, expected_mtime_ns: int | None = N
 
 
 def _base_record(path: Path) -> dict[str, Any]:
+    label = book_format(path.name)
+    # "uncounted" shows an empty Pages cell: a format without page counts is not a problem.
+    page_state = "uncounted" if label != "PDF" else "pending" if PYPDF_AVAILABLE else "unavailable"
     return {
-        "path": str(path), "name": path.name, "folder": path.parent.name,
+        "path": str(path), "name": path.name, "format": label, "folder": path.parent.name,
         "size_bytes": None, "mtime": None, "mtime_ns": None, "pages": None,
-        "page_state": "unavailable" if not PYPDF_AVAILABLE else "pending",
+        "page_state": page_state,
         "duplicate": False, "duplicate_group": None, "error": None, "file_id": None,
     }
 
@@ -589,10 +633,51 @@ def inspect_pdf(path: Path) -> dict[str, Any]:
     return record
 
 
-def discover_pdfs(root_path: Path, cancel_event: threading.Event,
-                  emit_progress: Callable[[int, int, int], None]) -> tuple[list[Path], list[tuple[str, str]]]:
-    """Return discovered PDFs and (path, reason) pairs for skipped directories."""
-    pdfs: list[Path] = []
+def _is_comic_page(entry_name: str) -> bool:
+    base = entry_name.rsplit("/", 1)[-1]  # Empty for folder entries.
+    return (base.lower().endswith(COMIC_PAGE_EXTENSIONS) and not base.startswith("._")
+            and not entry_name.startswith("__MACOSX/"))
+
+
+def _inspect_zip(record: dict[str, Any], stream: Any) -> None:
+    """Check that a ZIP-based book has a readable archive directory, and count a comic's pages.
+
+    Only the directory is read; entries are not decompressed, so damage inside one is not found.
+    """
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            names = archive.namelist()
+    except Exception as exc:
+        # Older Python versions raise EINVAL instead of BadZipFile when a damaged directory
+        # points before the start of the file. Any other OSError is a real read failure.
+        if isinstance(exc, OSError) and exc.errno != errno.EINVAL:
+            raise
+        record.update(page_state="corrupt", error=str(exc) or type(exc).__name__)
+        return
+    if record["format"] == "CBZ":
+        record.update(page_state="ok", pages=sum(1 for name in names if _is_comic_page(name)))
+
+
+def inspect_book(path: Path) -> dict[str, Any]:
+    """Inspect one book of any supported format; safe to call from a worker thread."""
+    if book_format(path.name) == "PDF":
+        return inspect_pdf(path)
+    record = _base_record(path)
+    try:
+        _apply_stat(record, path.stat())
+        with path.open("rb") as stream:
+            stream.read(1)  # Listing a file does not prove that it can be read.
+            if record["format"] in ZIP_FORMATS:
+                _inspect_zip(record, stream)
+    except OSError as exc:
+        record.update(page_state="unreadable", error=str(exc))
+    return record
+
+
+def discover_books(root_path: Path, cancel_event: threading.Event,
+                   emit_progress: Callable[[int, int, int], None]) -> tuple[list[Path], list[tuple[str, str]]]:
+    """Return discovered books and (path, reason) pairs for skipped directories."""
+    books: list[Path] = []
     skipped: list[tuple[str, str]] = []
     visited_dirs = 0
     stack = [root_path]
@@ -614,8 +699,8 @@ def discover_pdfs(root_path: Path, cancel_event: threading.Event,
                         elif entry.is_file(follow_symlinks=False):
                             if entry.name.startswith("._"):
                                 continue
-                            if entry.name.casefold().endswith(".pdf"):
-                                pdfs.append(Path(entry.path))
+                            if split_book_name(entry.name):
+                                books.append(Path(entry.path))
                     except OSError:
                         # Individual entries can disappear or become inaccessible mid-scan.
                         continue
@@ -625,9 +710,9 @@ def discover_pdfs(root_path: Path, cancel_event: threading.Event,
             skipped.append((str(current), "access"))
         visited_dirs += 1
         if visited_dirs % 20 == 0:
-            emit_progress(len(pdfs), visited_dirs, len(skipped))
-    emit_progress(len(pdfs), visited_dirs, len(skipped))
-    return pdfs, skipped
+            emit_progress(len(books), visited_dirs, len(skipped))
+    emit_progress(len(books), visited_dirs, len(skipped))
+    return books, skipped
 
 
 def bounded_map(fn: Callable[[Any], Any], items: Iterable[Any], cancel_event: threading.Event,
@@ -709,7 +794,7 @@ def bounded_map(fn: Callable[[Any], Any], items: Iterable[Any], cancel_event: th
 
 def scan_folder(root_path: Path, cancel_event: threading.Event, emit: Callable[[str, Any], None],
                 governor: ResourceGovernor | None = None) -> None:
-    """Discover, inspect and compare the PDFs below root_path, reporting through emit(kind, payload).
+    """Discover, inspect and compare the books below root_path, reporting through emit(kind, payload).
 
     Runs on a worker thread and never touches Tk. The last event is always ("done", summary).
     governor sets the thread count and read size, and may change while the scan runs.
@@ -722,7 +807,7 @@ def scan_folder(root_path: Path, cancel_event: threading.Event, emit: Callable[[
         emit("done", summary)
 
     try:
-        pdf_paths, skipped_folders = discover_pdfs(
+        book_paths, skipped_folders = discover_books(
             root_path, cancel_event,
             lambda found, folders, skipped: emit("discovering", (found, folders, skipped)),
         )
@@ -730,7 +815,7 @@ def scan_folder(root_path: Path, cancel_event: threading.Event, emit: Callable[[
         summary["skipped_folders"] = skipped_folders
         if cancel_event.is_set():
             return finish(True)
-        total = len(pdf_paths)
+        total = len(book_paths)
         emit("scan_total", total)
         if total == 0:
             return finish(False)
@@ -747,7 +832,7 @@ def scan_folder(root_path: Path, cancel_event: threading.Event, emit: Callable[[
             emit("file", dict(record))
             emit("inspect_progress", (len(inspected), total))
 
-        if not bounded_map(inspect_pdf, pdf_paths, cancel_event, on_inspected,
+        if not bounded_map(inspect_book, book_paths, cancel_event, on_inspected,
                            timeout=INSPECT_TIMEOUT_SECONDS, name="PDFInspect", governor=governor):
             return finish(True)
 
@@ -842,7 +927,7 @@ def scan_folder(root_path: Path, cancel_event: threading.Event, emit: Callable[[
 
 
 # ---------- Filename cleaner ----------
-# Source tags that download sites append to PDF names. Only an exact tag at the very end of the
+# Source tags that download sites append to book names. Only an exact tag at the very end of the
 # name is removed, so "Book (Z-Library)_compressed.pdf" is left alone.
 CLEANER_MARKER_SUFFIX = re.compile(
     r"\s*\((?P<marker>z-library|z-library\.sk\s*,\s*1lib\.sk\s*,\s*z-lib\.sk)\)\s*$",
@@ -860,25 +945,26 @@ class RenamePlan:
     detail: str
 
 
-def cleaned_pdf_name(name: str) -> tuple[str, str] | None:
+def cleaned_book_name(name: str) -> tuple[str, str] | None:
     """Return the cleaned name and matched marker, or None when no safe match exists."""
-    path = Path(name)
-    if path.suffix.casefold() != ".pdf":
+    parts = split_book_name(name)
+    if parts is None:
         return None
-    match = CLEANER_MARKER_SUFFIX.search(path.stem)
+    stem, extension = parts
+    match = CLEANER_MARKER_SUFFIX.search(stem)
     if not match:
         return None
-    cleaned_stem = CLEANER_MARKER_SUFFIX.sub("", path.stem).rstrip()
+    cleaned_stem = CLEANER_MARKER_SUFFIX.sub("", stem).rstrip()
     if not cleaned_stem:
         return None
-    return cleaned_stem + path.suffix, match.group("marker")
+    return cleaned_stem + extension, match.group("marker")
 
 
-def plan_renames(pdf_paths: Iterable[Path]) -> list[RenamePlan]:
-    """Build a collision-safe rename preview for the supplied PDF paths."""
+def plan_renames(book_paths: Iterable[Path]) -> list[RenamePlan]:
+    """Build a collision-safe rename preview for the supplied book paths."""
     plans: list[RenamePlan] = []
-    for source in pdf_paths:
-        cleaned = cleaned_pdf_name(source.name)
+    for source in book_paths:
+        cleaned = cleaned_book_name(source.name)
         if cleaned:
             name, marker = cleaned
             plans.append(RenamePlan(source, source.with_name(name), marker, "ready", "Ready to rename"))
@@ -1017,7 +1103,7 @@ def load_undo_plans(report_path: Path) -> tuple[list[RenamePlan], list[str]]:
                     continue
                 original = Path(row.get("Source") or "")
                 current = Path(row.get("Destination") or "")
-                cleaned = cleaned_pdf_name(original.name)
+                cleaned = cleaned_book_name(original.name)
                 if (not original.is_absolute() or not current.is_absolute() or original.parent != current.parent
                         or not cleaned or cleaned[0] != current.name):
                     warnings.append(f"Ignored invalid report row {row_number}.")
@@ -1299,7 +1385,7 @@ class PDFInventoryApp:
         self._row_stripe: dict[str, str] = {}
         self._pending_render_paths: list[str] = []
         self._pending_render_set: set[str] = set()
-        self._table_mode: tuple[str, str | None, bool, bool] | None = None
+        self._table_mode: tuple[str, str | None, bool, bool, str] | None = None
         self._visible_paths: list[str] = []
         self._last_full_refresh = 0.0
         self._refresh_pending = False
@@ -1316,6 +1402,8 @@ class PDFInventoryApp:
         self._sort_column: str | None = None
         self._sort_reverse = False
         self.duplicates_only_var = tk.BooleanVar(value=False)
+        self._format_filter = ""  # A label from FORMAT_LABELS, or "" to show every format.
+        self._formats_found: set[str] = set()
         self._ui_scale = 1.0
         # Not saved: every launch starts at the default level, whatever the last session used.
         self.resource_governor = ResourceGovernor()
@@ -1607,7 +1695,7 @@ class PDFInventoryApp:
         tk.Label(self.search_box, image=self._photo("search", self._px(16), COLORS["faint"]),
                  bg=COLORS["field"]).pack(side=tk.LEFT, padx=(self._px(8), 0))
         self.search_var = tk.StringVar()
-        self.search_entry = ttk.Entry(self.search_box, textvariable=self.search_var, width=34, style="Bare.TEntry")
+        self.search_entry = ttk.Entry(self.search_box, textvariable=self.search_var, width=28, style="Bare.TEntry")
         self.search_entry.pack(side=tk.LEFT, padx=(self._px(2), 0))
         self.search_var.trace_add("write", self._on_search_changed)
         for sequence, color in (("<FocusIn>", COLORS["accent"]), ("<FocusOut>", COLORS["border"])):
@@ -1627,6 +1715,9 @@ class PDFInventoryApp:
             view_bar, variable=self.duplicates_only_var, command=self._on_filter_changed,
         )
         self.duplicates_only.pack(side=tk.LEFT, padx=(self._px(14), 0))
+        self.format_combo = ttk.Combobox(view_bar, state="readonly", width=13)
+        self.format_combo.pack(side=tk.LEFT, padx=(self._px(14), 0))
+        self.format_combo.bind("<<ComboboxSelected>>", self._on_format_filter_change)
         self.btn_export = ttk.Button(view_bar, style="Neutral.TButton", image=self._icon("export"), compound=tk.LEFT,
                                      command=self._export_csv, state=tk.DISABLED)
         self.btn_export.pack(side=tk.RIGHT)
@@ -1640,10 +1731,10 @@ class PDFInventoryApp:
         table_frame = ttk.Frame(self.root, style="TFrame", padding=(self._px(16), 0, self._px(16), self._px(10)))
         table_frame.pack(fill=tk.BOTH, expand=True)
         # Problem sits before the wide path column so a corruption reason is visible without scrolling.
-        self.columns = ("name", "folder", "size", "pages", "date", "duplicate", "problem", "path")
+        self.columns = ("name", "format", "folder", "size", "pages", "date", "duplicate", "problem", "path")
         self.tree = ttk.Treeview(table_frame, columns=self.columns, show="headings", selectmode="extended")
-        widths = {"name": 235, "folder": 150, "size": 92, "pages": 76, "date": 142, "duplicate": 130,
-                  "problem": 200, "path": 390}
+        widths = {"name": 235, "format": 72, "folder": 150, "size": 92, "pages": 76, "date": 142,
+                  "duplicate": 130, "problem": 200, "path": 390}
         for column in self.columns:
             # Numbers align right so their digits line up, and the fixed-width date is centred so it keeps
             # clear of the page counts; headings follow their column.
@@ -1704,6 +1795,7 @@ class PDFInventoryApp:
             Tooltip(self.btn_scan, lambda: shortcut("cancel_scan" if self.is_scanning else "scan", "Ctrl+R")()),
             Tooltip(self.btn_settings, lambda: self._t("settings_hint")),
             Tooltip(self.btn_clear, lambda: f"{self._t('clear')}  (Esc)" if self.search_var.get() else ""),
+            Tooltip(self.format_combo, lambda: self._t("format_hint")),
             Tooltip(self.btn_clean, lambda: self._t("tool_clean")),
             Tooltip(self.btn_undo, lambda: self._t("tool_undo")),
             Tooltip(self.btn_export, shortcut("export", "Ctrl+E")),
@@ -1763,6 +1855,7 @@ class PDFInventoryApp:
         self.btn_export.config(text=self._t("btn_export"))
         self.search_placeholder.config(text=self._t("search_hint"))
         self.duplicates_only.config(text=self._t("duplicates_only"))
+        self._sync_format_combo()
         self.btn_skipped.config(text=self._t("skipped_button", count=len(self._skipped_folders)))
         self.menubar.entryconfigure(0, label=self._t("menu_file"))
         self.menubar.entryconfigure(1, label=self._t("menu_tools"))
@@ -1879,7 +1972,7 @@ class PDFInventoryApp:
             return
         key, kwargs = self._last_status
         text = self._t(key, **kwargs)
-        if not PYPDF_AVAILABLE and key in {"status_ready", "status_done", "status_cancelled", "status_no_pdf"}:
+        if not PYPDF_AVAILABLE and key in {"status_ready", "status_done", "status_cancelled", "status_no_books"}:
             text += self._t("status_missing_library")
         if (self.is_scanning and self._resource_notice is not None
                 and time.monotonic() < self._resource_notice_until):
@@ -1914,6 +2007,8 @@ class PDFInventoryApp:
         self._pending_render_set.clear()
         self._visible_paths.clear()
         self.search_var.set("")
+        self._format_filter = ""  # The next library may not contain the selected format.
+        self._formats_found.clear()
         self._table_mode = None
         self._sort_column = None
         self._sort_reverse = False
@@ -1999,6 +2094,9 @@ class PDFInventoryApp:
     def _store_record(self, record: dict[str, Any]) -> None:
         path = record["path"]
         self.records[path] = record
+        if record["format"] not in self._formats_found:
+            self._formats_found.add(record["format"])
+            self._sync_format_combo()
         self._search_keys.pop(path, None)
         self._mark_path_dirty(path)
 
@@ -2029,7 +2127,7 @@ class PDFInventoryApp:
         elif summary.get("cancelled"):
             self._set_status("status_cancelled", count=count, duplicates=duplicates)
         elif count == 0:
-            self._set_status("status_no_pdf")
+            self._set_status("status_no_books")
         else:
             self._set_status("status_done", count=count, duplicates=duplicates, groups=groups,
                              reclaimable=self._format_size(reclaimable), corrupt=corrupt,
@@ -2103,13 +2201,15 @@ class PDFInventoryApp:
             name = normalize_search(record.get("name", ""))
             folder = normalize_search(record.get("folder", ""))
             full_path = normalize_search(path)
-            labels = normalize_search(" ".join((self._page_display(record), self._duplicate_display(record),
-                                                self._problem_display(record))))
+            labels = normalize_search(" ".join((record["format"], self._page_display(record),
+                                                self._duplicate_display(record), self._problem_display(record))))
             entry = (" ".join((name, folder, full_path, labels)), name, folder, full_path)
             self._search_keys[path] = entry
         return entry
 
     def _sort_value(self, record: dict[str, Any], column: str) -> Any:
+        if column == "format":
+            return record["format"]
         if column == "size":
             return record.get("size_bytes") if record.get("size_bytes") is not None else -1
         if column == "pages":
@@ -2132,6 +2232,8 @@ class PDFInventoryApp:
         records: list[dict[str, Any]] = list(self.records.values())
         if self.duplicates_only_var.get():
             records = [rec for rec in records if rec.get("duplicate") is True]
+        if self._format_filter:
+            records = [rec for rec in records if rec["format"] == self._format_filter]
         if query:
             records = [rec for rec in records if query in self._search_entry(rec)[0]]
         if self._sort_column:
@@ -2143,6 +2245,17 @@ class PDFInventoryApp:
     def _on_filter_changed(self) -> None:
         self._refresh_table(full=True)
 
+    def _sync_format_combo(self) -> None:
+        """Offer every format found so far, keeping the active choice."""
+        found = [label for label in FORMAT_LABELS if label in self._formats_found]
+        self.format_combo.configure(values=[self._t("all_formats"), *found])
+        self.format_combo.set(self._format_filter or self._t("all_formats"))
+
+    def _on_format_filter_change(self, _event: Any = None) -> None:
+        chosen = self.format_combo.get()
+        self._format_filter = chosen if chosen in FORMAT_LABELS else ""
+        self._refresh_table(full=True)
+
     def _refresh_table(self, full: bool = False, throttle: bool = False) -> None:
         """Update changed rows, then show the visible rows in order.
 
@@ -2150,9 +2263,9 @@ class PDFInventoryApp:
         Searching, sorting and filtering only re-order or detach existing items.
         """
         query = normalize_search(self.search_var.get().strip())
-        mode = (query, self._sort_column, self._sort_reverse, self.duplicates_only_var.get())
+        mode = (query, self._sort_column, self._sort_reverse, self.duplicates_only_var.get(), self._format_filter)
         # Only the plain arrival-order view can append new rows in place.
-        incremental = not full and mode == ("", None, False, False) and self._table_mode == mode
+        incremental = not full and mode == ("", None, False, False, "") and self._table_mode == mode
         reorder_now = not incremental and not (
             throttle and time.monotonic() - self._last_full_refresh < SCAN_TABLE_REFRESH_SECONDS)
 
@@ -2249,6 +2362,8 @@ class PDFInventoryApp:
         state = record.get("page_state")
         if state == "ok":
             return str(record.get("pages", 0))
+        if state == "uncounted":
+            return ""
         keys = {
             "corrupt": "page_corrupt", "encrypted": "page_encrypted",
             "unavailable": "page_unavailable", "unreadable": "page_unreadable",
@@ -2276,7 +2391,7 @@ class PDFInventoryApp:
         except (OSError, OverflowError, ValueError):
             date_text = "—"
         return (
-            str(record.get("name", "")), str(record.get("folder", "")),
+            str(record.get("name", "")), record["format"], str(record.get("folder", "")),
             self._format_size(record.get("size_bytes")), self._page_display(record), date_text,
             self._duplicate_display(record), self._problem_display(record), str(record.get("path", "")),
         )
@@ -2290,7 +2405,7 @@ class PDFInventoryApp:
         if self.records or self.is_scanning:
             self.empty_hint.place_forget()
         else:
-            self.empty_hint.config(text=self._t("status_no_pdf" if self._has_scanned else "empty_hint"))
+            self.empty_hint.config(text=self._t("status_no_books" if self._has_scanned else "empty_hint"))
             self.empty_hint.place(in_=self.tree, relx=0.5, rely=0.5, anchor=tk.CENTER)
 
     # ---------- Context actions and keyboard shortcuts ----------
@@ -2637,7 +2752,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     root = tk.Tk()
     PDFInventoryApp(root)
     root.mainloop()
-    # A cancelled scan or a stuck PDF parse can leave worker threads running, which would keep
+    # A cancelled scan or a stuck file can leave worker threads running, which would keep
     # the process alive after the window closes. Settings and reports are already saved here.
     if any(thread.is_alive() and not thread.daemon
            for thread in threading.enumerate() if thread is not threading.main_thread()):

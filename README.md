@@ -1,6 +1,6 @@
 # PDF Master Suite — Inventory
 
-A free, open-source desktop app that scans folders for PDF files. It shows page counts, sizes and dates, finds duplicates, exports the results to CSV and cleans download-site tags out of filenames. It works offline, never deletes anything, and keeps all its data in a folder next to the program.
+A free, open-source desktop app that scans folders for PDF, EPUB, Kindle, comic and other ebook files. It shows formats, page counts, sizes and dates, finds duplicates, exports the results to CSV and cleans download-site tags out of filenames. It works offline, never deletes anything, and keeps all its data in a folder next to the program.
 
 Version: MVP 1.0.1 · Windows, macOS and Linux · English and Turkish
 
