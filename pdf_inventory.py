@@ -366,6 +366,13 @@ MAX_UI_QUEUE_EVENTS = 512
 INSPECT_TIMEOUT_SECONDS = 120
 # Sorted or filtered tables rebuild at most this often while a scan streams in new rows.
 SCAN_TABLE_REFRESH_SECONDS = 1.0
+# Tcl procedures that change many table rows in one call. Every call from Python into Tk waits for the
+# interpreter lock, which takes milliseconds while scan threads are busy, so calling per row stalls
+# the window. Rows arrive as a flat list of values, never as script text.
+TREE_INSERT_ROWS = (("tree", "rows"), "foreach {iid values tags} $rows "
+                                      "{$tree insert {} end -id $iid -values $values -tags $tags}")
+TREE_UPDATE_ROWS = (("tree", "rows"), "foreach {iid values tags} $rows {$tree item $iid -values $values -tags $tags}")
+TREE_TAG_ROWS = (("tree", "rows"), "foreach {iid tags} $rows {$tree item $iid -tags $tags}")
 # How long a mid-scan resource level change stays visible next to the progress text.
 RESOURCE_NOTICE_SECONDS = 8.0
 LANGUAGE_NAMES = {"en": "English", "tr": "Türkçe"}
@@ -2042,6 +2049,9 @@ class PDFInventoryApp:
             return
         changed = False
         processed = 0
+        # Only the newest progress of this tick is drawn.
+        progress: tuple[int, int] | None = None
+        status: tuple[str, dict[str, Any]] | None = None
         while processed < 1200:
             try:
                 kind, payload = self._queue.get_nowait()
@@ -2051,28 +2061,22 @@ class PDFInventoryApp:
             if kind == "discovering":
                 found, folders, skipped = payload
                 self._skipped_dirs = skipped
-                self._set_status("status_discovering", files=found, folders=folders)
+                status = ("status_discovering", {"files": found, "folders": folders})
             elif kind == "scan_total":
                 self.progress.stop()
                 self.progress.configure(mode="determinate", maximum=max(1, payload), value=0)
-                self._set_status("status_scanning", current=0, total=payload)
+                status = ("status_scanning", {"current": 0, "total": payload})
             elif kind in {"file", "file_update"}:
                 self._store_record(payload)
                 changed = True
             elif kind == "inspect_progress":
-                current, total = payload
-                self.progress.configure(value=current, maximum=max(1, total))
-                self._set_status("status_scanning", current=current, total=total)
-            elif kind == "hash_stage":
-                stage, total = payload
-                self.progress.configure(value=0, maximum=max(1, total))
-                self._set_status("status_hashing_quick" if stage == "quick" else "status_hashing_full",
-                                 current=0, total=total)
-            elif kind == "hash_progress":
-                stage, current, total = payload
-                self.progress.configure(value=current, maximum=max(1, total))
-                self._set_status("status_hashing_quick" if stage == "quick" else "status_hashing_full",
-                                 current=current, total=total)
+                progress = payload
+                status = ("status_scanning", {"current": payload[0], "total": payload[1]})
+            elif kind in {"hash_stage", "hash_progress"}:
+                stage, current, total = payload if kind == "hash_progress" else (payload[0], 0, payload[1])
+                progress = (current, total)
+                status = ("status_hashing_quick" if stage == "quick" else "status_hashing_full",
+                          {"current": current, "total": total})
             elif kind == "duplicates":
                 groups = payload["groups"]
                 for path, state in payload["states"].items():
@@ -2084,8 +2088,13 @@ class PDFInventoryApp:
                         self._mark_path_dirty(path)
                 changed = True
             elif kind == "done":
+                progress = status = None  # The final status replaces any progress.
                 self._finish_scan(payload)
                 changed = True
+        if progress is not None:
+            self.progress.configure(value=progress[0], maximum=max(1, progress[1]))
+        if status is not None:
+            self._set_status(status[0], **status[1])
         if changed or self._refresh_pending:
             # While scanning, sorted or filtered views rebuild at most once per interval.
             self._refresh_table(throttle=self.is_scanning)
@@ -2273,18 +2282,24 @@ class PDFInventoryApp:
         self._pending_render_paths = []
         self._pending_render_set.clear()
         added: list[str] = []
+        inserts: list[Any] = []
+        updates: list[Any] = []
         for path in dirty:
             record = self.records.get(path)
             if record is None:
                 continue
             iid = self._iid_for_path(path)
-            values = self._row_values(record)
-            if self.tree.exists(iid):
-                self.tree.item(iid, values=values, tags=self._row_tags(record, self._row_stripe.get(iid, "even")))
-            else:
-                self.tree.insert("", tk.END, iid=iid, values=values, tags=self._row_tags(record, "even"))
-                self._row_stripe[iid] = "even"
-                added.append(iid)
+            stripe = self._row_stripe.get(iid)  # Every table row has a stripe, so None means a new row.
+            if stripe is not None:
+                updates += (iid, self._row_values(record), self._row_tags(record, stripe))
+                continue
+            # Appended rows continue the alternation; other views are restriped after re-ordering.
+            stripe = "odd" if incremental and (len(self._visible_paths) + len(added)) % 2 else "even"
+            self._row_stripe[iid] = stripe
+            added.append(iid)
+            inserts += (iid, self._row_values(record), self._row_tags(record, stripe))
+        self._change_rows(TREE_INSERT_ROWS, inserts)
+        self._change_rows(TREE_UPDATE_ROWS, updates)
 
         if incremental:
             self._visible_paths.extend(self._path_by_iid[iid] for iid in added)
@@ -2307,18 +2322,26 @@ class PDFInventoryApp:
             self._refresh_pending = True
             return
         self._refresh_pending = False
-        self._restripe()
+        if not incremental:
+            self._restripe()
         self._table_mode = mode
         self._update_count_label()
 
+    def _change_rows(self, procedure: tuple[Any, ...], rows: list[Any]) -> None:
+        """Run one of the TREE_* procedures over a flat list of row arguments."""
+        if rows:
+            self.root.tk.call("apply", procedure, str(self.tree), rows)
+
     def _restripe(self) -> None:
         """Alternate row backgrounds by position, retagging only rows whose stripe changed."""
+        retagged: list[Any] = []
         for index, path in enumerate(self._visible_paths):
             iid = self._iid_by_path[path]
             stripe = "even" if index % 2 == 0 else "odd"
             if self._row_stripe.get(iid) != stripe:
                 self._row_stripe[iid] = stripe
-                self.tree.item(iid, tags=self._row_tags(self.records[path], stripe))
+                retagged += (iid, self._row_tags(self.records[path], stripe))
+        self._change_rows(TREE_TAG_ROWS, retagged)
 
     def _forget_rows(self, paths: Iterable[str]) -> None:
         iids = [self._iid_by_path.pop(path) for path in paths if path in self._iid_by_path]

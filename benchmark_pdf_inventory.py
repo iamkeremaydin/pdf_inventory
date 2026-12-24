@@ -2,7 +2,7 @@
 """Developer benchmark for pdf_inventory.py. The app never imports this file.
 
 Generates a repeatable mixed-format library in a temporary folder, scans it through the real
-(hidden) application window and prints the medians as a table:
+(hidden) application window and prints the results as a table:
 
     python benchmark_pdf_inventory.py
     python benchmark_pdf_inventory.py --app before=old.py --app after=pdf_inventory.py
@@ -39,6 +39,7 @@ FORMAT_SHARES = {
 ZIP_EXTENSIONS = {".epub", ".cbz", ".fb2.zip"}
 METRICS = (
     ("scan", "Total scan time", "s", 2),
+    ("cpu", "CPU time of the scan", "s", 2),
     ("first_row", "Time to first row", "s", 2),
     ("peak_memory", "Peak memory", "MB", 0),
     ("freeze", "Longest window freeze", "ms", 0),
@@ -170,6 +171,22 @@ def peak_memory_bytes() -> int:
     return peak if sys.platform == "darwin" else peak * 1024
 
 
+def run_at_full_speed() -> None:
+    """Ask Windows not to slow this process down for having no visible window, as the real app has one."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetProcessInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    # PROCESS_POWER_THROTTLING_STATE: version 1, control EXECUTION_SPEED, state off.
+    state = (wintypes.ULONG * 3)(1, 1, 0)
+    if not kernel32.SetProcessInformation(kernel32.GetCurrentProcess(), 4, state, ctypes.sizeof(state)):
+        print(f"Power throttling stays on (error {ctypes.get_last_error()})", file=sys.stderr)
+
+
 def load_app(path: str) -> Any:
     spec = importlib.util.spec_from_file_location("benchmarked_app", path)
     assert spec is not None and spec.loader is not None
@@ -180,6 +197,7 @@ def load_app(path: str) -> Any:
 
 
 def measure(app_path: str, library: str, level: str) -> dict[str, Any]:
+    run_at_full_speed()
     inv = load_app(app_path)
     result: dict[str, Any] = {}
     with tempfile.TemporaryDirectory() as data_dir:
@@ -206,15 +224,17 @@ def measure(app_path: str, library: str, level: str) -> dict[str, Any]:
                 root.after(10, heartbeat)
             else:
                 result["scan"] = now - started
+                result["cpu"] = time.process_time() - started_cpu
                 root.quit()
 
         def begin() -> None:
-            nonlocal last_beat, started
+            nonlocal last_beat, started, started_cpu
+            started_cpu = time.process_time()
             started = last_beat = time.perf_counter()
             app._start_scan()
             root.after(10, heartbeat)
 
-        started = 0.0
+        started = started_cpu = 0.0
         root.after(300, begin)
         root.mainloop()
         result["peak_memory"] = peak_memory_bytes() / 1024 / 1024
@@ -249,7 +269,7 @@ def run_child(app_path: str, library: Path, level: str) -> dict[str, Any]:
 
 
 def report(runs: dict[str, list[dict[str, Any]]]) -> str:
-    lines = ["| Measure (median) | " + " | ".join(runs) + " |", "| --- |" + " ---: |" * len(runs)]
+    lines = ["| Measure: median (fastest to slowest) | " + " | ".join(runs) + " |", "| --- |" + " ---: |" * len(runs)]
     for key, title, unit, digits in METRICS:
         cells = []
         for results in runs.values():

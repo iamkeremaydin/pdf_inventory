@@ -901,6 +901,41 @@ class AppTest(AppTestCase):
         self.assertEqual([self.app.tree.item(iid, "tags")[0] for iid in rows],
                          ["even", "odd", "even", "odd", "even", "odd"])
 
+    def test_rows_with_tcl_syntax_in_their_names_are_shown_literally(self):
+        names = ["a {b} [exit] $x.epub", "b; exit.epub", "c {.epub", "d }.epub", "e  two  spaces.epub", "f Ğüş 日本.epub"]
+        for index, name in enumerate(names):
+            write_zip(self.library / name, f"entry{index}")
+        self.scan()
+        self.assertEqual(sorted(self.table_names()), names)
+
+        # Updating and restriping the same rows goes through the other two row procedures.
+        for path in self.app.records:
+            self.app._mark_path_dirty(path)
+        self.app._sort_by("name")
+        self.assertEqual(self.table_names(), names)
+        self.assertEqual([self.app.tree.item(iid, "tags")[0] for iid in self.app.tree.get_children()],
+                         ["even", "odd"] * 3)
+
+    def test_a_tick_changes_all_rows_and_draws_progress_with_few_tk_calls(self):
+        self.app.is_scanning = True
+        self.app._refresh_table(full=True)
+        for index in range(1, 201):
+            path = self.library / f"{index}.mobi"
+            self.app._queue.put(("file", inv._base_record(path)))
+            self.app._queue.put(("inspect_progress", (index, 200)))
+
+        with mock.patch.object(self.app, "_change_rows", wraps=self.app._change_rows) as changes, \
+                mock.patch.object(self.app, "_set_status", wraps=self.app._set_status) as status:
+            self.app._poll_worker_queue()
+
+        self.assertEqual(len(self.table_names()), 200)
+        self.assertEqual(sum(1 for call in changes.call_args_list if call.args[1]), 1)
+        status.assert_called_once_with("status_scanning", current=200, total=200)
+        self.assertEqual(float(self.app.progress.cget("value")), 200)
+        self.assertEqual([self.app.tree.item(iid, "tags")[0] for iid in self.app.tree.get_children()],
+                         ["even", "odd"] * 100)
+        self.app.is_scanning = False
+
     def test_sorted_view_adds_scan_rows_at_most_once_per_interval(self):
         (self.library / "a.pdf").write_bytes(b"1")
         self.scan()
