@@ -2,7 +2,9 @@
 
 A free app for Windows, macOS and Linux that lists all the PDFs and ebooks in your folders in one table, so you can find duplicates and tidy up file names.
 
-> **Ebook support is coming in the next release.** The current download, MVP 1.0.1, lists PDF files only. The next release adds EPUB, Kindle, comic and [other ebook files](docs/USER_GUIDE.md#supported-formats).
+It works with PDF, EPUB, Kindle, comic and [other ebook files](docs/USER_GUIDE.md#supported-formats).
+
+![The main window after a scan: a table of PDFs and ebooks with their format, folder, size and pages, and two identical files marked as duplicates](docs/images/main-window.png)
 
 ## What you can do
 
@@ -32,12 +34,11 @@ The app works offline. It never deletes a book or changes what is inside it. It 
 
 ## Known limits
 
-- MVP 1.0.1 lists PDF files only. Ebook support is coming in the next release.
-- In the next release, most ebook formats will have no page count and only a basic check for damage, or none. The [format table](docs/USER_GUIDE.md#supported-formats) shows which.
+- Most ebook formats have no page count and only a basic check for damage, or none. The [format table](docs/USER_GUIDE.md#supported-formats) shows which.
 - The app shows duplicates but does not remove them. You decide what to do with them.
 - Only exact copies count as duplicates. Two editions of a book, or the same book as PDF and EPUB, do not.
 - Name cleanup removes only two tags, and only at the end of a name: `(Z-Library)` and `(z-library.sk, 1lib.sk, z-lib.sk)`.
-- The download for Intel Macs has only been checked by automatic tests, not by hand on an Intel Mac.
+- On macOS and Linux, version 2.0.0 has only been checked by automatic tests, not by hand.
 
 ## More information
 

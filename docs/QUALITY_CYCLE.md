@@ -238,6 +238,20 @@ This iteration and Iteration 5 were done together at the maintainer's request. T
 - **Rollback:** Revert the commit of the change in question.
 - **Review date:** 2027-01-31.
 
+### Iteration 11 — release 2.0.0
+
+- **Owner:** Repository maintainer.
+- **Reason:** The public download, MVP 1.0.1, lists PDF files only. Iterations 9 and 10 are finished but not released.
+- **Change:**
+  - `APP_VERSION` is `2.0.0`, without the "MVP" prefix. The release workflow compares it with the tag `v2.0.0` and uses it as the release title.
+  - The README, user guide and release notes describe ebook support as available. The README has a screenshot made with generated sample books.
+  - The user guide no longer says that the High level is fastest on network drives, because that was never tested.
+- **Acceptance:** The same version in the app, tag, release title and documents; four downloads on the release; every smoke test passes; the README links work.
+- **Verification:** Unit tests, pull request checks and the release run on GitHub.
+- **Known limit:** Builds are still unsigned. On macOS and Linux this version is only checked by automatic tests, not used by hand. Network drives and large real libraries are untested.
+- **Rollback:** Mark v1.0.1 as the latest release again, so the download links return to it. Undo ebook name cleanups before going back, because MVP 1.0.1 rejects those report rows.
+- **Review date:** 2027-01-31.
+
 ## Filename cleaner history
 
 Before Iteration 5, the cleaner was a separate script with its own quality log (`PDF_CLEANER_QUALITY.md`, removed with the script; see the git history).

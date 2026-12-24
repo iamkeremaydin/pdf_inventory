@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag such as v1.0.1 to build, smoke-test and publish the app for Windows, macOS
+# Push a tag such as v2.0.0 to build, smoke-test and publish the app for Windows, macOS
 # (Apple silicon and Intel) and Linux. The release is created only when every build launched.
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Tag must match the version in the app
-        run: python -c "import os, pdf_inventory as p; tag = os.environ['GITHUB_REF_NAME'].lstrip('v'); assert p.APP_VERSION == 'MVP ' + tag, (p.APP_VERSION, tag)"
+        run: python -c "import os, pdf_inventory as p; tag = os.environ['GITHUB_REF_NAME'].lstrip('v'); assert p.APP_VERSION == tag, (p.APP_VERSION, tag)"
 
   build:
     needs: check-version
@@ -129,6 +129,6 @@ jobs:
         run: |
           ls -l release-files
           gh release create "$GITHUB_REF_NAME" release-files/* \
-            --title "MVP ${GITHUB_REF_NAME#v}" \
+            --title "${GITHUB_REF_NAME#v}" \
             --notes-file docs/RELEASE_NOTES.md \
             --verify-tag

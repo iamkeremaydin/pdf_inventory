@@ -270,8 +270,8 @@ class PortableModeTest(unittest.TestCase):
                     mock.patch.object(inv.sys, "executable", str(executable)):
                 self.assertEqual(inv.program_dir(), Path(directory).resolve())
 
-    def test_version_is_mvp_1_0_1(self):
-        self.assertEqual(inv.APP_VERSION, "MVP 1.0.1")
+    def test_version_is_2_0_0(self):
+        self.assertEqual(inv.APP_VERSION, "2.0.0")
         for lang in ("en", "tr"):
             self.assertIn("{version}", inv.TRANSLATIONS[lang]["about_version"])
 

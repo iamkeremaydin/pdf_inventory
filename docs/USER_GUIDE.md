@@ -2,8 +2,6 @@
 
 PDF Master Suite — Inventory lists the PDFs and ebooks in a folder in one table, finds duplicates and cleans up file names. This guide explains each part of the app. To download it, see the [README](../README.md).
 
-> **This guide describes the next release.** Ebook support is coming in the next release. The current download, MVP 1.0.1, lists PDF files only, so it has no **Format** column and no format list, and it cleans the names of PDFs only.
-
 ## First steps
 
 1. Open the app. If your computer shows a warning, see [If the app does not open](#if-the-app-does-not-open).
@@ -43,8 +41,6 @@ The app always starts with the folder that contains `pdf_inventory.py` as the ta
 
 ### Supported formats
 
-MVP 1.0.1 lists PDF files only. All other formats in this table are coming in the next release.
-
 | Format | Extensions | Pages column | Checked for damage |
 | --- | --- | --- | --- |
 | PDF | `.pdf` | Page count (needs `pypdf`) | Yes, also reports encrypted files |
@@ -70,7 +66,7 @@ The **Format** column shows each file's format, and the format list next to **Du
 | --- | --- | --- |
 | Low | 1–2 | Smallest reads and below-normal process priority (Windows), so other programs stay responsive |
 | Medium (default) | half the processors, 2–6 | Balances scan speed with keeping the PC usable |
-| High | one per processor, 4–16 | Largest reads; fastest on big libraries and network drives |
+| High | one per processor, 4–16 | Largest reads; fastest on big libraries |
 
 You can pick the level before a scan or change it while a scan is running. A change during a scan applies to the files that are still waiting; files already being read finish at the old speed. The status bar confirms the change next to the progress for a few seconds, for example "Speed increased to High (8 threads), applied to the remaining files". The app always starts on Medium; the choice is not saved.
 

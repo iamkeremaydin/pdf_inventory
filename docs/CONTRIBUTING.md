@@ -44,4 +44,4 @@ This generates a repeatable 10,000-file library in a temporary folder, scans it 
 
 ## Releasing
 
-Set `APP_VERSION` in `pdf_inventory.py`, update [RELEASE_NOTES.md](RELEASE_NOTES.md), then push a tag that matches it (version `MVP 1.0.1` → tag `v1.0.1`). The Release workflow builds Windows, macOS (Apple silicon and Intel) and Linux downloads, launches each one with `--smoke-test --require-pdf-library` (the window opens, closes itself and reports the result as the exit code), and only then creates the GitHub release.
+Set `APP_VERSION` in `pdf_inventory.py`, update [RELEASE_NOTES.md](RELEASE_NOTES.md), then push a tag that matches it (version `2.0.0` → tag `v2.0.0`). The Release workflow builds Windows, macOS (Apple silicon and Intel) and Linux downloads, launches each one with `--smoke-test --require-pdf-library` (the window opens, closes itself and reports the result as the exit code), and only then creates the GitHub release.

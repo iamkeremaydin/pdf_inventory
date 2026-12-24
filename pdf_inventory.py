@@ -38,7 +38,7 @@ from typing import Any, Callable, Iterable, Sequence
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-APP_VERSION = "MVP 1.0.1"
+APP_VERSION = "2.0.0"
 
 
 # Keep optional PDF-library diagnostics quiet without suppressing unrelated warnings.
