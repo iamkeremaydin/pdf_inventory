@@ -393,6 +393,19 @@ class BookFormatTest(unittest.TestCase):
                     record = inspect_book(path)
                 self.assertEqual(record["page_state"], "unreadable", extension)
                 self.assertIn("Permission denied", record["error"])
+                self.assertEqual(record["size_bytes"], len(b"content"))  # Still listed with its size.
+
+    def test_size_and_date_come_from_the_file_that_was_opened(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for extension in BOOK_FORMATS:
+                path = Path(directory) / f"book{extension}"
+                path.write_bytes(b"content" + extension.encode())
+                stat = path.stat()
+                with mock.patch.object(Path, "stat", side_effect=AssertionError("opened twice")), \
+                        mock.patch.object(inv, "PYPDF_AVAILABLE", True), \
+                        mock.patch.object(inv, "PdfReader", side_effect=ValueError("damaged")):
+                    record = inspect_book(path)
+                self.assertEqual((record["size_bytes"], record["mtime_ns"]), (stat.st_size, stat.st_mtime_ns))
 
     def test_duplicates_are_found_in_every_format(self):
         with tempfile.TemporaryDirectory() as directory:

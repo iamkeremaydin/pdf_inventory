@@ -616,17 +616,16 @@ def failed_record(path: Path, error: str) -> dict[str, Any]:
 def inspect_pdf(path: Path) -> dict[str, Any]:
     """Inspect one PDF without touching Tk; safe to call from a worker thread."""
     record = _base_record(path)
-    try:
-        _apply_stat(record, path.stat())
-    except OSError as exc:
-        record.update(page_state="unreadable", error=str(exc))
-        return record
-
     if not PYPDF_AVAILABLE:
+        try:
+            _apply_stat(record, path.stat())
+        except OSError as exc:
+            record.update(page_state="unreadable", error=str(exc))
         return record
 
     try:
         with path.open("rb") as stream:
+            _apply_stat(record, os.fstat(stream.fileno()))
             source = io.BytesIO(stream.read()) if record["size_bytes"] <= PDF_IN_MEMORY_BYTES else stream
             reader = PdfReader(source, strict=False)  # type: ignore[misc,operator]
             if reader.is_encrypted:
@@ -639,8 +638,8 @@ def inspect_pdf(path: Path) -> dict[str, Any]:
                     return record
             record["pages"] = len(reader.pages)
             record["page_state"] = "ok"
-    except (PermissionError, FileNotFoundError, IsADirectoryError, OSError) as exc:
-        record.update(page_state="unreadable", error=str(exc))
+    except OSError as exc:
+        return failed_record(path, str(exc))
     except Exception as exc:
         record.update(page_state="corrupt", error=str(exc) or type(exc).__name__)
     return record
@@ -677,13 +676,14 @@ def inspect_book(path: Path) -> dict[str, Any]:
         return inspect_pdf(path)
     record = _base_record(path)
     try:
-        _apply_stat(record, path.stat())
         with path.open("rb") as stream:
+            # Asking the open file for its size and date saves opening every file a second time.
+            _apply_stat(record, os.fstat(stream.fileno()))
             stream.read(1)  # Listing a file does not prove that it can be read.
             if record["format"] in ZIP_FORMATS:
                 _inspect_zip(record, stream)
     except OSError as exc:
-        record.update(page_state="unreadable", error=str(exc))
+        return failed_record(path, str(exc))
     return record
 
 
