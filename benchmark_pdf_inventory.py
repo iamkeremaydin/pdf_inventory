@@ -7,8 +7,8 @@ Generates a repeatable mixed-format library in a temporary folder, scans it thro
     python benchmark_pdf_inventory.py
     python benchmark_pdf_inventory.py --app before=old.py --app after=pdf_inventory.py
 
-Versions take turns on the same library, every run is a new process, and an uncounted warm-up run
-fills the file cache first. A fingerprint of the finished table shows whether all versions
+Versions take turns on the same library and every run is a new process. All files are read once
+before the first run, so the results show the app's own speed, not the disk's. A fingerprint of the finished table shows whether all versions
 reported the same results.
 """
 from __future__ import annotations
@@ -292,7 +292,7 @@ def main() -> None:
     parser.add_argument("--app", action="append", metavar="LABEL=PATH",
                         help="version to measure; repeat to compare versions (default: pdf_inventory.py)")
     parser.add_argument("--files", type=int, default=10_000)
-    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--level", choices=("low", "medium", "high"), default="medium")
     parser.add_argument("--mix", choices=("all", "pdf", "no-pdf"), default="all", help="formats in the library")
@@ -305,7 +305,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="pdf_inventory_benchmark_") as temporary:
         library = args.library or Path(temporary) / "library"
         prepare_library(library, options)
-        run_child(next(iter(apps.values())), library, args.level)  # Warm-up.
+        for path in library.rglob("*.*"):  # Fill the file cache, so the first run is not slower.
+            if path.is_file():
+                path.read_bytes()
         runs: dict[str, list[dict[str, Any]]] = {label: [] for label in apps}
         for _ in range(args.runs):
             for label, path in apps.items():
